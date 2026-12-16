@@ -131,6 +131,46 @@ pub fn parse(input: &str) -> Node {
     stack.pop().unwrap()
 }
 
+/// Returns external stylesheet URLs in document order. URL resolution is left
+/// to the network layer, which knows the page's final redirected URL.
+pub fn stylesheet_urls(root: &Node) -> Vec<String> {
+    fn visit(node: &Node, result: &mut Vec<String>) {
+        if let Node::Element {
+            name,
+            attrs,
+            children,
+        } = node
+        {
+            if name == "link" {
+                let rel = attrs
+                    .iter()
+                    .find(|(k, _)| k == "rel")
+                    .map(|(_, v)| v.as_str())
+                    .unwrap_or("");
+                let href = attrs
+                    .iter()
+                    .find(|(k, _)| k == "href")
+                    .map(|(_, v)| v.as_str())
+                    .unwrap_or("");
+                if rel
+                    .split_whitespace()
+                    .any(|token| token.eq_ignore_ascii_case("stylesheet"))
+                    && !href.is_empty()
+                    && !href.starts_with("data:")
+                {
+                    result.push(href.to_owned());
+                }
+            }
+            for child in children {
+                visit(child, result);
+            }
+        }
+    }
+    let mut result = Vec::new();
+    visit(root, &mut result);
+    result
+}
+
 fn tag_end(s: &str) -> Option<usize> {
     let mut quote = None;
     for (i, ch) in s.char_indices().skip(1) {
@@ -758,6 +798,13 @@ mod tests {
     fn comments_and_quoted_gt_do_not_break_tokens() {
         let dom = parse("<p title=\"a > b\">one<!-- ignore -->two</p>");
         assert_eq!(render_text(&dom, 80), "one two");
+    }
+
+    #[test]
+    fn finds_stylesheet_links_case_insensitively() {
+        let dom =
+            parse("<link REL='alternate stylesheet' href='/a.css'><link rel='icon' href='/i.ico'>");
+        assert_eq!(stylesheet_urls(&dom), vec!["/a.css"]);
     }
     #[test]
     fn raw_script_text_is_not_visible() {
