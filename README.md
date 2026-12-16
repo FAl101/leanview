@@ -26,4 +26,4 @@ cargo run -- https://example.com
 Compatibility, security, and performance are not production-ready. Do not use this prototype for sensitive browsing.
 
 
-HTTP(S) navigation fetches the HTML document and up to 16 linked stylesheets. Other subresources, A Rust JavaScript interpreter runs inline and up to eight fetched external classic scripts with a minimal `document.body.innerText`/`textContent` shim and loop/recursion limits. The full DOM, events, cookies, forms, images, and media remain unimplemented; this is not a YouTube-capable browser.
+HTTP(S) navigation fetches the HTML document and up to 16 linked stylesheets. Other subresources, A Rust JavaScript interpreter runs inline and up to eight fetched external classic scripts with a minimal `document.body.innerText`/`textContent`/`innerHTML` shim and loop/recursion limits. Per-request network timeouts and a 45-second resource-load budget cap page loading. The full DOM, events, cookies, forms, images, and media remain unimplemented; this is not a YouTube-capable browser.
