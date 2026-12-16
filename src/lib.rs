@@ -215,6 +215,62 @@ pub fn inline_classic_scripts(root: &Node) -> Vec<String> {
     result
 }
 
+pub fn external_classic_script_urls(root: &Node) -> Vec<String> {
+    fn visit(node: &Node, result: &mut Vec<String>) {
+        if let Node::Element {
+            name,
+            attrs,
+            children,
+        } = node
+        {
+            if name == "script" {
+                let kind = attrs
+                    .iter()
+                    .find(|(key, _)| key == "type")
+                    .map(|(_, value)| value.trim().to_ascii_lowercase())
+                    .unwrap_or_default();
+                if kind.is_empty() || kind == "text/javascript" || kind == "application/javascript"
+                {
+                    if let Some((_, src)) = attrs.iter().find(|(key, _)| key == "src") {
+                        result.push(src.clone());
+                    }
+                }
+            }
+            for child in children {
+                visit(child, result);
+            }
+        }
+    }
+    let mut result = Vec::new();
+    visit(root, &mut result);
+    result
+}
+
+pub fn fill_external_script(root: &mut Node, src: &str, code: String) -> bool {
+    if let Node::Element {
+        name,
+        attrs,
+        children,
+    } = root
+    {
+        if name == "script"
+            && attrs
+                .iter()
+                .any(|(key, value)| key == "src" && value == src)
+        {
+            attrs.retain(|(key, _)| key != "src");
+            *children = vec![Node::Text(code)];
+            return true;
+        }
+        for child in children {
+            if fill_external_script(child, src, code.clone()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 /// Replaces the body's text content after the limited document scripting hook.
 pub fn set_body_text(root: &mut Node, text: String) -> bool {
     if let Node::Element { name, children, .. } = root {
@@ -873,6 +929,14 @@ mod tests {
             "<script>one()</script><script src='/a.js'></script><script type='module'>two()</script><script type='text/javascript'>three()</script>",
         );
         assert_eq!(inline_classic_scripts(&dom), vec!["one()", "three()"]);
+    }
+
+    #[test]
+    fn external_script_filling_preserves_tree_position() {
+        let mut dom = parse("<body><script src='/a.js'></script><script>after()</script></body>");
+        assert_eq!(external_classic_script_urls(&dom), vec!["/a.js"]);
+        assert!(fill_external_script(&mut dom, "/a.js", "before()".into()));
+        assert_eq!(inline_classic_scripts(&dom), vec!["before()", "after()"]);
     }
     #[test]
     fn raw_script_text_is_not_visible() {
