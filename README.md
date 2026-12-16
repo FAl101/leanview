@@ -11,6 +11,7 @@ Run with an HTML file path, or pipe HTML on standard input:
 ```powershell
 cargo run -- page.html
 Get-Content page.html -Raw | cargo run
+cargo run -- page.html --svg=page.svg --width=1024
 ```
 
 ## Roadmap
