@@ -1,3 +1,5 @@
+mod desktop;
+
 use boa_engine::{
     Context, JsString, Source, object::ObjectInitializer, property::Attribute, vm::RuntimeLimits,
 };
@@ -18,6 +20,10 @@ fn main() -> Result<(), Box<dyn Error>> {
         .unwrap_or(80);
     let svg_path = args.iter().find_map(|arg| arg.strip_prefix("--svg="));
     let target = args.iter().find(|arg| !arg.starts_with("--"));
+    if args.iter().any(|arg| arg == "--desktop") {
+        desktop::run(target.cloned())?;
+        return Ok(());
+    }
     let mut document = if let Some(target) = target {
         if is_http_url(target) {
             let load_started = Instant::now();
@@ -72,6 +78,44 @@ fn main() -> Result<(), Box<dyn Error>> {
         println!("{}", leanview::render_text(&document, width));
     }
     Ok(())
+}
+
+
+fn load_page(target: &str) -> Result<String, String> {
+    let mut document = if is_http_url(target) {
+        let load_started = Instant::now();
+        let html = fetch_html(target).map_err(|error| error.to_string())?;
+        let mut document = leanview::parse(&html);
+        for href in leanview::stylesheet_urls(&document).into_iter().take(8) {
+            if load_started.elapsed() > Duration::from_secs(45) { break; }
+            let url = resolve_url(target, &href);
+            if is_http_url(&url) {
+                if let Ok(css) = fetch_stylesheet(&url) {
+                    if let leanview::Node::Element { children, .. } = &mut document {
+                        children.push(leanview::Node::Element {
+                            name: "style".into(), attrs: Vec::new(),
+                            children: vec![leanview::Node::Text(css)],
+                        });
+                    }
+                }
+            }
+        }
+        for src in leanview::external_classic_script_urls(&document).into_iter().take(8) {
+            if load_started.elapsed() > Duration::from_secs(45) { break; }
+            let url = resolve_url(target, &src);
+            if is_http_url(&url) {
+                if let Ok(script) = fetch_script(&url) {
+                    leanview::fill_external_script(&mut document, &src, script);
+                }
+            }
+        }
+        document
+    } else {
+        let html = fs::read_to_string(target).map_err(|error| error.to_string())?;
+        leanview::parse(&html)
+    };
+    run_inline_scripts(&mut document);
+    Ok(leanview::render_text(&document, 512))
 }
 
 fn run_inline_scripts(document: &mut leanview::Node) {
