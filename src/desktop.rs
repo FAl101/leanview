@@ -202,12 +202,12 @@ impl ApplicationHandler<UserEvent> for BrowserApp {
                 self.redraw();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                if self.control && matches!(event.logical_key, Key::Character(ref c) if c.eq_ignore_ascii_case("l")) {
+                if self.control && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("l")) {
                     self.editing = true;
                     self.redraw();
                     return;
                 }
-                match event.logical_key {
+                match event.logical_key.clone() {
                     Key::Named(NamedKey::Enter) => {
                         if self.editing {
                             self.editing = false;
@@ -230,10 +230,10 @@ impl ApplicationHandler<UserEvent> for BrowserApp {
                                     self.redraw();
                                 }
                             }
-                        } else if matches!(event.logical_key, Key::Named(NamedKey::PageDown)) {
+                        } else if matches!(&event.logical_key, Key::Named(NamedKey::PageDown)) {
                             self.scroll = self.scroll.saturating_add(15);
                             self.redraw();
-                        } else if matches!(event.logical_key, Key::Named(NamedKey::PageUp)) {
+                        } else if matches!(&event.logical_key, Key::Named(NamedKey::PageUp)) {
                             self.scroll = self.scroll.saturating_sub(15);
                             self.redraw();
                         }
