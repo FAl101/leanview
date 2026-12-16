@@ -9,4 +9,5 @@ path = "src/main.rs"
 
 [dependencies]
 ureq = { version = "3.4.2", features = ["charset"] }
+boa_engine = "0.22.0"
 
