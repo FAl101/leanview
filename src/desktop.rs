@@ -42,6 +42,7 @@ struct BrowserApp {
     page: String,
     loading: bool,
     editing: bool,
+    address_selected: bool,
     control: bool,
     alt: bool,
     cursor_position: (f64, f64),
@@ -63,6 +64,7 @@ impl BrowserApp {
             page: "Leanview is an experimental browser engine.\n\nType a URL above and press Enter.\n\nThis native shell uses Leanview's own HTML parser, CSS subset, and JavaScript runtime.".into(),
             loading: false,
             editing: false,
+            address_selected: false,
             control: false,
             alt: false,
             cursor_position: (0.0, 0.0),
@@ -154,6 +156,10 @@ impl BrowserApp {
             let forward_color = if self.history_index.is_some_and(|index| index + 1 < self.history.len()) { TEXT } else { MUTED };
             draw_text(&mut frame, w, h, font, 22, 22, 18.0, "‹", back_color);
             draw_text(&mut frame, w, h, font, 56, 22, 18.0, "›", forward_color);
+            if self.editing && self.address_selected {
+                let selection_width = (self.address.chars().count() as i32 * 9).max(12);
+                fill_rect(&mut frame, w, h, 102, 20, selection_width, 22, 0x00DCE9FF);
+            }
             draw_text(&mut frame, w, h, font, 104, 22, 16.0, &self.address, TEXT);
             if self.loading {
                 draw_text(
@@ -272,6 +278,7 @@ impl ApplicationHandler<UserEvent> for BrowserApp {
                     self.go_forward();
                 } else if y < 62.0 && x >= 88.0 {
                     self.editing = true;
+                    self.address_selected = true;
                     self.redraw();
                 }
             }
@@ -306,6 +313,7 @@ impl ApplicationHandler<UserEvent> for BrowserApp {
                     && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("l"))
                 {
                     self.editing = true;
+                    self.address_selected = true;
                     self.redraw();
                     return;
                 }
@@ -318,16 +326,26 @@ impl ApplicationHandler<UserEvent> for BrowserApp {
                     }
                     Key::Named(NamedKey::Escape) => {
                         self.editing = false;
+                        self.address_selected = false;
                         self.redraw();
                     }
                     Key::Named(NamedKey::Backspace) if self.editing => {
-                        self.address.pop();
+                        if self.address_selected {
+                            self.address.clear();
+                            self.address_selected = false;
+                        } else {
+                            self.address.pop();
+                        }
                         self.redraw();
                     }
                     _ => {
                         if self.editing {
                             if let Some(text) = event.text {
                                 if !text.chars().any(char::is_control) {
+                                    if self.address_selected {
+                                        self.address.clear();
+                                        self.address_selected = false;
+                                    }
                                     self.address.push_str(&text);
                                     self.redraw();
                                 }
