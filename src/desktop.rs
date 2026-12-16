@@ -43,6 +43,10 @@ struct BrowserApp {
     loading: bool,
     editing: bool,
     control: bool,
+    alt: bool,
+    cursor_position: (f64, f64),
+    history: Vec<String>,
+    history_index: Option<usize>,
     scroll: usize,
     request_id: u64,
 }
@@ -60,20 +64,51 @@ impl BrowserApp {
             loading: false,
             editing: false,
             control: false,
+            alt: false,
+            cursor_position: (0.0, 0.0),
+            history: Vec::new(),
+            history_index: None,
             scroll: 0,
             request_id: 0,
         }
     }
 
     fn load(&mut self) {
-        let mut target = self.address.trim().to_owned();
+        self.navigate(self.address.clone(), true);
+    }
+
+    fn go_back(&mut self) {
+        let Some(index) = self.history_index else { return; };
+        if index == 0 { return; }
+        let next = index - 1;
+        self.history_index = Some(next);
+        self.navigate(self.history[next].clone(), false);
+    }
+
+    fn go_forward(&mut self) {
+        let Some(index) = self.history_index else { return; };
+        if index + 1 >= self.history.len() { return; }
+        let next = index + 1;
+        self.history_index = Some(next);
+        self.navigate(self.history[next].clone(), false);
+    }
+
+    fn navigate(&mut self, mut target: String, record_history: bool) {
         if target.is_empty() {
             return;
         }
-        if !target.contains("://") && !target.contains(':') && !target.contains('/') {
+        if !target.contains("://")
+            && !target.starts_with('/')
+            && !target.starts_with('.')
+            && (target.starts_with("www.") || target.contains('.'))
+        {
             target = format!("https://{target}");
-        } else if !target.contains("://") && (target.starts_with("www.") || target.contains('.')) {
-            target = format!("https://{target}");
+        }
+        if record_history && self.history.get(self.history_index.unwrap_or(usize::MAX)) != Some(&target) {
+            let keep = self.history_index.map_or(0, |index| index + 1);
+            self.history.truncate(keep);
+            self.history.push(target.clone());
+            self.history_index = Some(self.history.len() - 1);
         }
         self.address = target.clone();
         self.page = format!("Loading {target} …");
@@ -118,17 +153,21 @@ impl BrowserApp {
         let w = width as usize;
         let h = height as usize;
         fill_rect(&mut frame, w, h, 0, 0, width as i32, 62, TOOLBAR_BG);
-        fill_rect(&mut frame, w, h, 18, 16, width as i32 - 36, 32, WHITE);
-        fill_rect(&mut frame, w, h, 18, 47, width as i32 - 36, 1, 0x00D5DAE0);
+        fill_rect(&mut frame, w, h, 92, 16, width as i32 - 110, 32, WHITE);
+        fill_rect(&mut frame, w, h, 92, 47, width as i32 - 110, 1, 0x00D5DAE0);
         if let Some(font) = &self.font {
-            draw_text(&mut frame, w, h, font, 30, 22, 16.0, &self.address, TEXT);
+            let back_color = if self.history_index.is_some_and(|index| index > 0) { TEXT } else { MUTED };
+            let forward_color = if self.history_index.is_some_and(|index| index + 1 < self.history.len()) { TEXT } else { MUTED };
+            draw_text(&mut frame, w, h, font, 22, 22, 18.0, "‹", back_color);
+            draw_text(&mut frame, w, h, font, 56, 22, 18.0, "›", forward_color);
+            draw_text(&mut frame, w, h, font, 104, 22, 16.0, &self.address, TEXT);
             if self.loading {
                 draw_text(
                     &mut frame,
                     w,
                     h,
                     font,
-                    30,
+                    104,
                     45,
                     11.0,
                     "Loading page in background…",
@@ -143,7 +182,7 @@ impl BrowserApp {
                     30,
                     45,
                     11.0,
-                    "Leanview • Enter URL and press Enter • Ctrl+L focuses address",
+                    "Leanview • Enter URL • Ctrl+L focuses address • Alt+←/→ history",
                     MUTED,
                 );
             }
@@ -165,7 +204,7 @@ impl BrowserApp {
                 );
             }
             if self.editing {
-                let caret_x = 30 + (self.address.chars().count() as i32 * 9).min(width as i32 - 50);
+                let caret_x = 104 + (self.address.chars().count() as i32 * 9).min(width as i32 - 124);
                 fill_rect(&mut frame, w, h, caret_x, 21, 2, 21, ACCENT);
             }
         }
@@ -222,6 +261,25 @@ impl ApplicationHandler<UserEvent> for BrowserApp {
             WindowEvent::Resized(PhysicalSize { .. }) => self.redraw(),
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.control = modifiers.state().contains(ModifiersState::CONTROL);
+                self.alt = modifiers.state().contains(ModifiersState::ALT);
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor_position = (position.x, position.y);
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                button: winit::event::MouseButton::Left,
+                ..
+            } => {
+                let (x, y) = self.cursor_position;
+                if y < 62.0 && x < 48.0 {
+                    self.go_back();
+                } else if y < 62.0 && x < 88.0 {
+                    self.go_forward();
+                } else if y < 62.0 && x >= 88.0 {
+                    self.editing = true;
+                    self.redraw();
+                }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 match delta {
@@ -242,6 +300,14 @@ impl ApplicationHandler<UserEvent> for BrowserApp {
                 self.redraw();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if self.alt && matches!(&event.logical_key, Key::Named(NamedKey::ArrowLeft)) {
+                    self.go_back();
+                    return;
+                }
+                if self.alt && matches!(&event.logical_key, Key::Named(NamedKey::ArrowRight)) {
+                    self.go_forward();
+                    return;
+                }
                 if self.control
                     && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("l"))
                 {
