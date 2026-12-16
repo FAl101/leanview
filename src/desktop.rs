@@ -1,0 +1,315 @@
+//! Event-driven native window and lightweight software surface for Leanview.
+//! This is a browser shell around Leanview's own HTML pipeline; it does not embed a WebView.
+use std::{
+    num::NonZeroU32,
+    rc::Rc,
+    sync::mpsc,
+    thread,
+};
+use fontdue::{Font, FontSettings};
+use softbuffer::{Context, Surface};
+use winit::{
+    application::ApplicationHandler,
+    dpi::{LogicalSize, PhysicalSize},
+    event::{ElementState, MouseScrollDelta, WindowEvent},
+    event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
+    keyboard::{Key, ModifiersState, NamedKey},
+    window::{Window, WindowId},
+};
+
+const PAGE_BG: u32 = 0x00F7F8FA;
+const TOOLBAR_BG: u32 = 0x00E9EDF2;
+const TEXT: u32 = 0x001B2430;
+const MUTED: u32 = 0x00697788;
+const ACCENT: u32 = 0x003C73D9;
+const WHITE: u32 = 0x00FFFFFF;
+
+enum UserEvent {
+    PageLoaded(String, Result<String, String>),
+}
+
+pub fn run(initial: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
+    let event_loop = EventLoop::<UserEvent>::with_user_event().build()?;
+    event_loop.set_control_flow(ControlFlow::Wait);
+    let proxy = event_loop.create_proxy();
+    let mut app = BrowserApp::new(proxy, initial);
+    event_loop.run_app(&mut app)?;
+    Ok(())
+}
+
+struct BrowserApp {
+    proxy: EventLoopProxy<UserEvent>,
+    window: Option<Rc<Window>>,
+    context: Option<Context<Rc<Window>>>,
+    surface: Option<Surface<Rc<Window>, Rc<Window>>>,
+    font: Option<Font>,
+    address: String,
+    page: String,
+    loading: bool,
+    editing: bool,
+    control: bool,
+    scroll: usize,
+    request_id: u64,
+}
+
+impl BrowserApp {
+    fn new(proxy: EventLoopProxy<UserEvent>, initial: Option<String>) -> Self {
+        Self {
+            proxy,
+            window: None,
+            context: None,
+            surface: None,
+            font: system_font(),
+            address: initial.unwrap_or_default(),
+            page: "Leanview is an experimental browser engine.\n\nType a URL above and press Enter.\n\nThis native shell uses Leanview's own HTML parser, CSS subset, and JavaScript runtime.".into(),
+            loading: false,
+            editing: false,
+            control: false,
+            scroll: 0,
+            request_id: 0,
+        }
+    }
+
+    fn load(&mut self) {
+        let mut target = self.address.trim().to_owned();
+        if target.is_empty() {
+            return;
+        }
+        if !target.contains("://") && !target.contains(':') && !target.contains('/') {
+            target = format!("https://{target}");
+        } else if !target.contains("://") && (target.starts_with("www.") || target.contains('.')) {
+            target = format!("https://{target}");
+        }
+        self.address = target.clone();
+        self.page = format!("Loading {target} …");
+        self.loading = true;
+        self.scroll = 0;
+        self.request_id += 1;
+        let id = self.request_id;
+        let proxy = self.proxy.clone();
+        thread::spawn(move || {
+            let result = super::load_page(&target);
+            let _ = proxy.send_event(UserEvent::PageLoaded(id, result));
+        });
+        self.redraw();
+    }
+
+    fn redraw(&self) {
+        if let Some(window) = &self.window {
+            window.request_redraw();
+        }
+    }
+
+    fn paint(&mut self) {
+        let (Some(window), Some(surface)) = (&self.window, &mut self.surface) else {
+            return;
+        };
+        let size = window.inner_size();
+        let width = size.width.max(1);
+        let height = size.height.max(1);
+        if surface.resize(NonZeroU32::new(width).unwrap(), NonZeroU32::new(height).unwrap()).is_err() {
+            return;
+        }
+        let Ok(mut frame) = surface.buffer_mut() else {
+            return;
+        };
+        frame.fill(PAGE_BG);
+        let w = width as usize;
+        let h = height as usize;
+        fill_rect(&mut frame, w, h, 0, 0, width as i32, 62, TOOLBAR_BG);
+        fill_rect(&mut frame, w, h, 18, 16, width as i32 - 36, 32, WHITE);
+        fill_rect(&mut frame, w, h, 18, 47, width as i32 - 36, 1, 0x00D5DAE0);
+        if let Some(font) = &self.font {
+            draw_text(&mut frame, w, h, font, 30, 22, 16.0, &self.address, TEXT);
+            if self.loading {
+                draw_text(&mut frame, w, h, font, 30, 45, 11.0, "Loading page in background…", MUTED);
+            } else {
+                draw_text(&mut frame, w, h, font, 30, 45, 11.0, "Leanview • Enter URL and press Enter • Ctrl+L focuses address", MUTED);
+            }
+            let available = width.saturating_sub(64) as usize;
+            let columns = (available / 9).max(16);
+            let lines = wrap_text(&self.page, columns);
+            let visible = (height.saturating_sub(100) / 23) as usize;
+            for (row, line) in lines.iter().skip(self.scroll).take(visible).enumerate() {
+                draw_text(&mut frame, w, h, font, 28, 88 + row as i32 * 23, 16.0, line, TEXT);
+            }
+            if self.editing {
+                let caret_x = 30 + (self.address.chars().count() as i32 * 9).min(width as i32 - 50);
+                fill_rect(&mut frame, w, h, caret_x, 21, 2, 21, ACCENT);
+            }
+        }
+        let _ = frame.present();
+    }
+}
+
+impl ApplicationHandler<UserEvent> for BrowserApp {
+    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attrs = Window::default_attributes()
+            .with_title("Leanview")
+            .with_inner_size(LogicalSize::new(1100.0, 760.0));
+        let Ok(window) = event_loop.create_window(attrs) else {
+            event_loop.exit();
+            return;
+        };
+        let window = Rc::new(window);
+        let Ok(context) = Context::new(window.clone()) else {
+            event_loop.exit();
+            return;
+        };
+        let Ok(surface) = Surface::new(&context, window.clone()) else {
+            event_loop.exit();
+            return;
+        };
+        self.surface = Some(surface);
+        self.context = Some(context);
+        self.window = Some(window);
+        if !self.address.is_empty() {
+            self.load();
+        }
+        self.redraw();
+    }
+
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: UserEvent) {
+        match event {
+            UserEvent::PageLoaded(id, result) if id == self.request_id => {
+                self.loading = false;
+                self.page = result.unwrap_or_else(|error| format!("Could not load page:\n\n{error}"));
+                self.scroll = 0;
+                self.redraw();
+            }
+            UserEvent::PageLoaded(_, _) => {}
+        }
+    }
+
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        match event {
+            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::Resized(PhysicalSize { .. }) => self.redraw(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.control = modifiers.state().contains(ModifiersState::CONTROL);
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                match delta {
+                    MouseScrollDelta::LineDelta(_, y) if y < 0.0 => self.scroll = self.scroll.saturating_add(3),
+                    MouseScrollDelta::LineDelta(_, y) if y > 0.0 => self.scroll = self.scroll.saturating_sub(3),
+                    MouseScrollDelta::PixelDelta(pos) if pos.y < 0.0 => self.scroll = self.scroll.saturating_add(3),
+                    MouseScrollDelta::PixelDelta(pos) if pos.y > 0.0 => self.scroll = self.scroll.saturating_sub(3),
+                    _ => {}
+                }
+                self.redraw();
+            }
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                if self.control && matches!(event.logical_key, Key::Character(ref c) if c.eq_ignore_ascii_case("l")) {
+                    self.editing = true;
+                    self.redraw();
+                    return;
+                }
+                match event.logical_key {
+                    Key::Named(NamedKey::Enter) => {
+                        if self.editing {
+                            self.editing = false;
+                            self.load();
+                        }
+                    }
+                    Key::Named(NamedKey::Escape) => {
+                        self.editing = false;
+                        self.redraw();
+                    }
+                    Key::Named(NamedKey::Backspace) if self.editing => {
+                        self.address.pop();
+                        self.redraw();
+                    }
+                    _ => {
+                        if self.editing {
+                            if let Some(text) = event.text {
+                                if !text.chars().any(char::is_control) {
+                                    self.address.push_str(&text);
+                                    self.redraw();
+                                }
+                            }
+                        } else if matches!(event.logical_key, Key::Named(NamedKey::PageDown)) {
+                            self.scroll = self.scroll.saturating_add(15);
+                            self.redraw();
+                        } else if matches!(event.logical_key, Key::Named(NamedKey::PageUp)) {
+                            self.scroll = self.scroll.saturating_sub(15);
+                            self.redraw();
+                        }
+                    }
+                }
+            }
+            WindowEvent::RedrawRequested => self.paint(),
+            _ => {}
+        }
+    }
+}
+
+fn system_font() -> Option<Font> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let id = db.faces().next()?.id;
+    db.with_face_data(id, |bytes, index| {
+        Font::from_bytes(bytes, FontSettings { collection_index: index, ..FontSettings::default() }).ok()
+    })?
+}
+
+fn wrap_text(text: &str, columns: usize) -> Vec<String> {
+    let mut output = Vec::new();
+    for paragraph in text.lines() {
+        if paragraph.is_empty() {
+            output.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > columns {
+                output.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+            while line.chars().count() > columns {
+                let tail = line.chars().skip(columns).collect::<String>();
+                line = line.chars().take(columns).collect();
+                output.push(std::mem::take(&mut line));
+                line = tail;
+            }
+        }
+        output.push(line);
+    }
+    output
+}
+
+fn fill_rect(frame: &mut [u32], width: usize, height: usize, x: i32, y: i32, rw: i32, rh: i32, color: u32) {
+    let left = x.max(0) as usize;
+    let top = y.max(0) as usize;
+    let right = (x + rw).max(0).min(width as i32) as usize;
+    let bottom = (y + rh).max(0).min(height as i32) as usize;
+    if left >= right || top >= bottom { return; }
+    for row in top..bottom {
+        frame[row * width + left..row * width + right].fill(color);
+    }
+}
+
+fn draw_text(frame: &mut [u32], width: usize, height: usize, font: &Font, mut x: i32, y: i32, px: f32, text: &str, color: u32) {
+    for ch in text.chars() {
+        if ch == '\t' { x += (px as i32) * 2; continue; }
+        let (metrics, bitmap) = font.rasterize(ch, px);
+        let top = y + (px as i32 - metrics.height as i32) / 2 - metrics.ymin;
+        for gy in 0..metrics.height {
+            for gx in 0..metrics.width {
+                if bitmap[gy * metrics.width + gx] > 90 {
+                    let dx = x + metrics.xmin + gx as i32;
+                    let dy = top + gy as i32;
+                    if dx >= 0 && dy >= 0 && (dx as usize) < width && (dy as usize) < height {
+                        frame[dy as usize * width + dx as usize] = color;
+                    }
+                }
+            }
+        }
+        x += metrics.advance_width.round() as i32;
+    }
+}
