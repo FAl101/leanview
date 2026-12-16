@@ -6,6 +6,8 @@ use std::{
     error::Error,
     fs,
     io::{self, Read},
+    sync::OnceLock,
+    time::{Duration, Instant},
 };
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -18,10 +20,14 @@ fn main() -> Result<(), Box<dyn Error>> {
     let target = args.iter().find(|arg| !arg.starts_with("--"));
     let mut document = if let Some(target) = target {
         if is_http_url(target) {
+            let load_started = Instant::now();
             let html = fetch_html(target)?;
             let mut document = leanview::parse(&html);
             let links = leanview::stylesheet_urls(&document);
-            for href in links.into_iter().take(16) {
+            for href in links.into_iter().take(8) {
+                if load_started.elapsed() > Duration::from_secs(45) {
+                    break;
+                }
                 let url = resolve_url(target, &href);
                 if is_http_url(&url)
                     && let Ok(css) = fetch_stylesheet(&url)
@@ -39,6 +45,9 @@ fn main() -> Result<(), Box<dyn Error>> {
                 .into_iter()
                 .take(8)
             {
+                if load_started.elapsed() > Duration::from_secs(45) {
+                    break;
+                }
                 let url = resolve_url(target, &src);
                 if !is_http_url(&url) {
                     continue;
@@ -83,6 +92,11 @@ fn run_inline_scripts(document: &mut leanview::Node) {
             JsString::from(initial_text.as_str()),
             Attribute::all(),
         )
+        .property(
+            JsString::from("innerHTML"),
+            JsString::from(initial_text.as_str()),
+            Attribute::all(),
+        )
         .build();
     let document_object = ObjectInitializer::new(&mut context)
         .property(JsString::from("body"), body, Attribute::all())
@@ -114,6 +128,15 @@ fn run_inline_scripts(document: &mut leanview::Node) {
             eprintln!("Leanview script error: {error}");
         }
     }
+    if let Ok(value) = context.eval(Source::from_bytes("document.body.innerHTML")) {
+        if let Ok(text) = value.to_string(&mut context) {
+            let text = text.to_std_string_escaped();
+            if text != initial_text {
+                leanview::set_body_html(document, &text);
+                return;
+            }
+        }
+    }
     if let Ok(value) = context.eval(Source::from_bytes("document.body.innerText")) {
         if let Ok(text) = value.to_string(&mut context) {
             let text = text.to_std_string_escaped();
@@ -143,7 +166,15 @@ fn fetch_script(url: &str) -> Result<String, Box<dyn Error>> {
 }
 
 fn fetch_text_resource(url: &str) -> Result<String, Box<dyn Error>> {
-    let mut response = ureq::get(url)
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    let agent = AGENT.get_or_init(|| {
+        ureq::Agent::config_builder()
+            .timeout_global(Some(Duration::from_secs(10)))
+            .build()
+            .into()
+    });
+    let mut response = agent
+        .get(url)
         .header(
             "User-Agent",
             "Leanview/0.1 (experimental Rust browser engine)",
@@ -244,6 +275,15 @@ mod tests {
         );
         super::run_inline_scripts(&mut document);
         assert_eq!(leanview::render_text(&document, 80), "after");
+    }
+
+    #[test]
+    fn inline_script_can_replace_body_html() {
+        let mut document = leanview::parse(
+            "<body><p>before</p><script>document.body.innerHTML = '<h1>after</h1>';</script></body>",
+        );
+        super::run_inline_scripts(&mut document);
+        assert_eq!(leanview::render_text(&document, 80), "###### after");
     }
 }
 
