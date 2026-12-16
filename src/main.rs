@@ -80,28 +80,35 @@ fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-
 fn load_page(target: &str) -> Result<String, String> {
     let mut document = if is_http_url(target) {
         let load_started = Instant::now();
         let html = fetch_html(target).map_err(|error| error.to_string())?;
         let mut document = leanview::parse(&html);
         for href in leanview::stylesheet_urls(&document).into_iter().take(8) {
-            if load_started.elapsed() > Duration::from_secs(45) { break; }
+            if load_started.elapsed() > Duration::from_secs(45) {
+                break;
+            }
             let url = resolve_url(target, &href);
             if is_http_url(&url) {
                 if let Ok(css) = fetch_stylesheet(&url) {
                     if let leanview::Node::Element { children, .. } = &mut document {
                         children.push(leanview::Node::Element {
-                            name: "style".into(), attrs: Vec::new(),
+                            name: "style".into(),
+                            attrs: Vec::new(),
                             children: vec![leanview::Node::Text(css)],
                         });
                     }
                 }
             }
         }
-        for src in leanview::external_classic_script_urls(&document).into_iter().take(8) {
-            if load_started.elapsed() > Duration::from_secs(45) { break; }
+        for src in leanview::external_classic_script_urls(&document)
+            .into_iter()
+            .take(8)
+        {
+            if load_started.elapsed() > Duration::from_secs(45) {
+                break;
+            }
             let url = resolve_url(target, &src);
             if is_http_url(&url) {
                 if let Ok(script) = fetch_script(&url) {
