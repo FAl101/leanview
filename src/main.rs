@@ -23,7 +23,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             let links = leanview::stylesheet_urls(&document);
             for href in links.into_iter().take(16) {
                 let url = resolve_url(target, &href);
-                if let Ok(css) = fetch_stylesheet(&url) {
+                if is_http_url(&url)
+                    && let Ok(css) = fetch_stylesheet(&url)
+                {
                     if let leanview::Node::Element { children, .. } = &mut document {
                         children.push(leanview::Node::Element {
                             name: "style".into(),
@@ -31,6 +33,18 @@ fn main() -> Result<(), Box<dyn Error>> {
                             children: vec![leanview::Node::Text(css)],
                         });
                     }
+                }
+            }
+            for src in leanview::external_classic_script_urls(&document)
+                .into_iter()
+                .take(8)
+            {
+                let url = resolve_url(target, &src);
+                if !is_http_url(&url) {
+                    continue;
+                }
+                if let Ok(script) = fetch_script(&url) {
+                    leanview::fill_external_script(&mut document, &src, script);
                 }
             }
             document
@@ -123,6 +137,11 @@ fn fetch_stylesheet(url: &str) -> Result<String, Box<dyn Error>> {
     Ok(text.chars().take(512_000).collect())
 }
 
+fn fetch_script(url: &str) -> Result<String, Box<dyn Error>> {
+    let text = fetch_text_resource(url)?;
+    Ok(text.chars().take(512 * 1024).collect())
+}
+
 fn fetch_text_resource(url: &str) -> Result<String, Box<dyn Error>> {
     let mut response = ureq::get(url)
         .header(
@@ -140,6 +159,7 @@ fn fetch_text_resource(url: &str) -> Result<String, Box<dyn Error>> {
     if !content_type.is_empty()
         && !content_type.contains("html")
         && !content_type.starts_with("text/")
+        && !content_type.contains("javascript")
     {
         return Err(format!("unsupported document content type: {content_type}").into());
     }
