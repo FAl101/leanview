@@ -6,3 +6,7 @@ edition = "2024"
 [[bin]]
 name = "leanview"
 path = "src/main.rs"
+
+[dependencies]
+ureq = { version = "3.4.2", features = ["charset"] }
+
