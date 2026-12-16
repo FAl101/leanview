@@ -1,13 +1,25 @@
 # Leanview
 
-A small Rust Windows desktop browser shell using the system Shell.Explorer control.
+Leanview is an experimental browser engine written in Rust. It does not embed a system WebView or Chromium.
 
-## Build
+## Current milestone
 
-GitHub Actions builds the Windows executable on pushes to main. Start a build manually from Actions → Windows build → Run workflow. Download the `leanview-windows-x86_64` artifact from the completed run.
+The dependency-free prototype parses a small subset of HTML into a document tree and emits a readable text view. It handles common void elements, skips comments and non-rendered `head`/`script`/`style` content, and decodes a few common entities. This is an engine experiment, not yet a graphical browser.
 
-## Run locally
+Run with an HTML file path, or pipe HTML on standard input:
 
-`cargo run -- https://example.com`
+```powershell
+cargo run -- page.html
+Get-Content page.html -Raw | cargo run
+```
 
-This prototype uses the legacy Internet Explorer engine, so many modern sites may not render correctly. It is not a production browser.
+## Roadmap
+
+1. Separate tokenizer, DOM, and renderer into library modules with focused fixtures.
+2. Add CSS parsing, computed styles, block/inline layout, and deterministic raster output.
+3. Add networking and navigation after the document pipeline is testable.
+4. Add a native desktop shell and benchmark idle CPU, load CPU, and memory on repeatable pages.
+5. Add JavaScript only after origin boundaries and process isolation are designed.
+
+Compatibility, security, and performance are not production-ready. Do not use this prototype for sensitive browsing.
+
