@@ -171,6 +171,66 @@ pub fn stylesheet_urls(root: &Node) -> Vec<String> {
     result
 }
 
+/// Returns inline classic scripts in tree order. External and module scripts
+/// are kept out until the loader and module graph are implemented.
+pub fn inline_classic_scripts(root: &Node) -> Vec<String> {
+    fn visit(node: &Node, result: &mut Vec<String>) {
+        if let Node::Element {
+            name,
+            attrs,
+            children,
+        } = node
+        {
+            if name == "script" {
+                let has_src = attrs.iter().any(|(key, _)| key == "src");
+                let kind = attrs
+                    .iter()
+                    .find(|(key, _)| key == "type")
+                    .map(|(_, value)| value.trim().to_ascii_lowercase())
+                    .unwrap_or_default();
+                if !has_src
+                    && (kind.is_empty()
+                        || kind == "text/javascript"
+                        || kind == "application/javascript")
+                {
+                    let code = children
+                        .iter()
+                        .filter_map(|n| match n {
+                            Node::Text(text) => Some(text.as_str()),
+                            _ => None,
+                        })
+                        .collect::<String>();
+                    if !code.trim().is_empty() {
+                        result.push(code);
+                    }
+                }
+            }
+            for child in children {
+                visit(child, result);
+            }
+        }
+    }
+    let mut result = Vec::new();
+    visit(root, &mut result);
+    result
+}
+
+/// Replaces the body's text content after the limited document scripting hook.
+pub fn set_body_text(root: &mut Node, text: String) -> bool {
+    if let Node::Element { name, children, .. } = root {
+        if name == "body" {
+            *children = vec![Node::Text(text)];
+            return true;
+        }
+        for child in children {
+            if set_body_text(child, text.clone()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn tag_end(s: &str) -> Option<usize> {
     let mut quote = None;
     for (i, ch) in s.char_indices().skip(1) {
@@ -805,6 +865,14 @@ mod tests {
         let dom =
             parse("<link REL='alternate stylesheet' href='/a.css'><link rel='icon' href='/i.ico'>");
         assert_eq!(stylesheet_urls(&dom), vec!["/a.css"]);
+    }
+
+    #[test]
+    fn inline_script_collection_skips_modules_and_external_scripts() {
+        let dom = parse(
+            "<script>one()</script><script src='/a.js'></script><script type='module'>two()</script><script type='text/javascript'>three()</script>",
+        );
+        assert_eq!(inline_classic_scripts(&dom), vec!["one()", "three()"]);
     }
     #[test]
     fn raw_script_text_is_not_visible() {
