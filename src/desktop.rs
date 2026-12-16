@@ -20,7 +20,7 @@ const ACCENT: u32 = 0x003C73D9;
 const WHITE: u32 = 0x00FFFFFF;
 
 enum UserEvent {
-    PageLoaded(String, Result<String, String>),
+    PageLoaded(u64, Result<String, String>),
 }
 
 pub fn run(initial: Option<String>) -> Result<(), Box<dyn std::error::Error>> {
