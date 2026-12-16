@@ -16,7 +16,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .unwrap_or(80);
     let svg_path = args.iter().find_map(|arg| arg.strip_prefix("--svg="));
     let target = args.iter().find(|arg| !arg.starts_with("--"));
-    let document = if let Some(target) = target {
+    let mut document = if let Some(target) = target {
         if is_http_url(target) {
             let html = fetch_html(target)?;
             let mut document = leanview::parse(&html);
