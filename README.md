@@ -26,4 +26,4 @@ cargo run -- https://example.com
 Compatibility, security, and performance are not production-ready. Do not use this prototype for sensitive browsing.
 
 
-HTTP(S) navigation fetches the HTML document and up to 16 linked stylesheets. Other subresources, JavaScript, cookies, forms, and media are not implemented yet; this is not a YouTube-capable browser.
+HTTP(S) navigation fetches the HTML document and up to 16 linked stylesheets. Other subresources, A Rust JavaScript interpreter now runs inline classic scripts with a minimal `document.body.innerText`/`textContent` shim and loop/recursion limits. External scripts, the full DOM, events, cookies, forms, images, and media remain unimplemented; this is not a YouTube-capable browser.
