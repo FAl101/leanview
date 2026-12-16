@@ -7,16 +7,16 @@ Last updated: 2026-12-17
 - Repository: https://github.com/FAl101/leanview (default branch: `main`)
 - Local project folder: `F:\Leanview`
 - Goal: an independent Rust desktop browser and rendering engine. Do not introduce WebView2, Chromium, Servo, or another embedded browser engine. The user wants low CPU use and eventual YouTube support, but the current prototype is far from that level.
-- GitHub is the source of truth. `F:\Leanview` is a synced source folder without a `.git` directory; make project changes in GitHub or initialize a normal clone before using git there.
+- GitHub is the source of truth. `F:\Leanview` is a synced source folder without a `.git` directory and is now behind GitHub's latest desktop navigation changes. Make changes from GitHub or a normal clone. The environment's RTK.md requires shell commands to start with `rtk`, but the executable is missing, so local shell verification/sync is currently blocked; CI is the available build check.
 
 ## Current state
 
-- Native window/address bar implemented in `src/desktop.rs` using winit + softbuffer, with a small raster text renderer using fontdue/fontdb. It draws only extracted page text, not full styled web layouts.
+- Native window/address bar implemented in `src/desktop.rs` using winit + softbuffer, with a small raster text renderer using fontdue/fontdb. It draws only extracted page text, not full styled web layouts. The shell supports address click/Ctrl+L, back/forward buttons, Alt+Left/Right history, and URL normalization; navigation runs on a worker thread and stale page results are ignored.
 - Loads HTML, up to 8 linked CSS files, and up to 8 classic JavaScript files; page loads run on a worker thread. Window redraws are event-driven and the event loop waits while idle.
 - `src/lib.rs` has a hand-built HTML subset parser, basic CSS cascade and simple SVG flow painter, text renderer, script collection/body mutation helpers.
 - `src/main.rs` has HTTP(S) loading through ureq, Boa JavaScript with a minimal `document.body` shim, script loop/recursion limits, CLI text/SVG output, and `--desktop` entrypoint.
 - JavaScript, DOM, CSS, security, media, and site compatibility remain extremely limited. YouTube playback does not work. No repeatable CPU benchmark has been run; do not claim measured performance improvements.
-- Successful latest CI: GitHub Actions run 49, ID `49880788934`, commit `ba0a8d133aa9cedfd0132831abf90f347d4ddd03` (handoff-only update after the same code passed in runs 46 and 47). It ran `cargo test --release` and `cargo build --release` successfully. Artifact: `leanview-windows-x86_64` (Windows executable ZIP), available from that Actions run for 90 days.
+- Successful latest code CI: GitHub Actions run 52, ID `49882247877`, commit `80a4512ad02e99671b3cc3beb2436c2bde5d4ec1`. It ran `cargo test --release` and `cargo build --release` successfully. Artifact: `leanview-windows-x86_64` (Windows executable ZIP), available from that Actions run for 90 days.
 - The F: mirror has current `Cargo.toml`, source, README, and workflow. Its `Cargo.lock` is stale/minimal because local network/dependency fetching was unavailable; CI successfully resolves dependencies without `--locked`.
 
 ## Build and run
@@ -32,7 +32,7 @@ cargo test --release
 cargo build --release
 ```
 
-The native shell can also be obtained from the artifact on the latest successful Actions run: https://github.com/FAl101/leanview/actions/runs/49880788934
+The native shell can also be obtained from the artifact on the latest successful Actions run: https://github.com/FAl101/leanview/actions/runs/49882247877
 
 ## Recommended next work
 
