@@ -37,9 +37,12 @@ struct BrowserApp {
     window: Option<Rc<Window>>,
     context: Option<Context<Rc<Window>>>,
     surface: Option<Surface<Rc<Window>, Rc<Window>>>,
+    surface_size: (u32, u32),
     font: Option<Font>,
     address: String,
     page: String,
+    wrapped_page: Vec<String>,
+    wrap_columns: usize,
     loading: bool,
     editing: bool,
     address_selected: bool,
@@ -59,9 +62,12 @@ impl BrowserApp {
             window: None,
             context: None,
             surface: None,
+            surface_size: (0, 0),
             font: system_font(),
             address: initial.unwrap_or_default(),
             page: "Leanview is an experimental browser engine.\n\nType a URL above and press Enter.\n\nThis native shell uses Leanview's own HTML parser, CSS subset, and JavaScript runtime.".into(),
+            wrapped_page: Vec::new(),
+            wrap_columns: 0,
             loading: false,
             editing: false,
             address_selected: false,
@@ -108,6 +114,7 @@ impl BrowserApp {
         }
         self.address = target.clone();
         self.page = format!("Loading {target} …");
+        self.wrap_columns = 0;
         self.loading = true;
         self.scroll = 0;
         self.request_id += 1;
@@ -133,14 +140,22 @@ impl BrowserApp {
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
-        if surface
-            .resize(
-                NonZeroU32::new(width).unwrap(),
-                NonZeroU32::new(height).unwrap(),
-            )
-            .is_err()
-        {
-            return;
+        if self.surface_size != (width, height) {
+            if surface
+                .resize(
+                    NonZeroU32::new(width).unwrap(),
+                    NonZeroU32::new(height).unwrap(),
+                )
+                .is_err()
+            {
+                return;
+            }
+            self.surface_size = (width, height);
+        }
+        let columns = (width.saturating_sub(64) / 9).max(16) as usize;
+        if columns != self.wrap_columns {
+            self.wrapped_page = wrap_text(&self.page, columns);
+            self.wrap_columns = columns;
         }
         let Ok(mut frame) = surface.buffer_mut() else {
             return;
@@ -186,11 +201,8 @@ impl BrowserApp {
                     MUTED,
                 );
             }
-            let available = width.saturating_sub(64) as usize;
-            let columns = (available / 9).max(16);
-            let lines = wrap_text(&self.page, columns);
             let visible = (height.saturating_sub(100) / 23) as usize;
-            for (row, line) in lines.iter().skip(self.scroll).take(visible).enumerate() {
+            for (row, line) in self.wrapped_page.iter().skip(self.scroll).take(visible).enumerate() {
                 draw_text(
                     &mut frame,
                     w,
@@ -248,6 +260,7 @@ impl ApplicationHandler<UserEvent> for BrowserApp {
                 self.loading = false;
                 self.page =
                     result.unwrap_or_else(|error| format!("Could not load page:\n\n{error}"));
+                self.wrap_columns = 0;
                 self.scroll = 0;
                 self.redraw();
             }
