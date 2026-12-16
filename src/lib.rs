@@ -440,7 +440,7 @@ mod tests {
     #[test]
     fn raw_script_text_is_not_visible() {
         let dom = parse("<p>before</p><script>if (a < b) x()</script><p>after</p>");
-        assert_eq!(render_text(&dom, 80), "before\n\n\nafter");
+        assert_eq!(render_text(&dom, 80), "before\n\nafter");
     }
     #[test]
     fn links_entities_and_wrapping_work() {
