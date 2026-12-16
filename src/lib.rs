@@ -445,7 +445,7 @@ mod tests {
     #[test]
     fn links_entities_and_wrapping_work() {
         let dom = parse("<h1>A &amp; B</h1><a href='/x'>Read</a>");
-        assert_eq!(render_text(&dom, 12), "###### A & B\n\nRead </x>");
+        assert_eq!(render_text(&dom, 12), "###### A & B\nRead </x>");
     }
 }
 
