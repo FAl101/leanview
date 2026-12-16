@@ -1,3 +1,6 @@
+use boa_engine::{
+    Context, JsString, Source, object::ObjectInitializer, property::Attribute, vm::RuntimeLimits,
+};
 use std::{
     env,
     error::Error,
@@ -39,12 +42,72 @@ fn main() -> Result<(), Box<dyn Error>> {
         io::stdin().read_to_string(&mut html)?;
         leanview::parse(&html)
     };
+    run_inline_scripts(&mut document);
     if let Some(path) = svg_path {
         fs::write(path, leanview::render_svg(&document, width))?;
     } else {
         println!("{}", leanview::render_text(&document, width));
     }
     Ok(())
+}
+
+fn run_inline_scripts(document: &mut leanview::Node) {
+    let scripts = leanview::inline_classic_scripts(document);
+    if scripts.is_empty() {
+        return;
+    }
+    let initial_text = leanview::render_text(document, 512);
+    let mut context = Context::default();
+    let body = ObjectInitializer::new(&mut context)
+        .property(
+            JsString::from("innerText"),
+            JsString::from(initial_text.as_str()),
+            Attribute::all(),
+        )
+        .property(
+            JsString::from("textContent"),
+            JsString::from(initial_text.as_str()),
+            Attribute::all(),
+        )
+        .build();
+    let document_object = ObjectInitializer::new(&mut context)
+        .property(JsString::from("body"), body, Attribute::all())
+        .build();
+    let window = context.global_object().clone();
+    if context
+        .register_global_property(
+            JsString::from("document"),
+            document_object,
+            Attribute::all(),
+        )
+        .is_err()
+        || context
+            .register_global_property(JsString::from("window"), window, Attribute::all())
+            .is_err()
+    {
+        return;
+    }
+    let mut limits = context.runtime_limits();
+    limits.set_loop_iteration_limit(100_000);
+    limits.set_recursion_limit(128);
+    context.set_runtime_limits(limits);
+    for script in scripts {
+        if script.len() > 512 * 1024 {
+            eprintln!("Leanview skipped an inline script over 512 KiB");
+            continue;
+        }
+        if let Err(error) = context.eval(Source::from_bytes(&script)) {
+            eprintln!("Leanview script error: {error}");
+        }
+    }
+    if let Ok(value) = context.eval(Source::from_bytes("document.body.innerText")) {
+        if let Ok(text) = value.to_string(&mut context) {
+            let text = text.to_std_string_escaped();
+            if text != initial_text {
+                leanview::set_body_text(document, text);
+            }
+        }
+    }
 }
 
 fn is_http_url(value: &str) -> bool {
@@ -152,6 +215,15 @@ mod tests {
             resolve_url(base, "//cdn.example.test/site.css"),
             "https://cdn.example.test/site.css"
         );
+    }
+
+    #[test]
+    fn inline_script_can_update_body_text() {
+        let mut document = leanview::parse(
+            "<body><p>before</p><script>document.body.innerText = 'after';</script></body>",
+        );
+        super::run_inline_scripts(&mut document);
+        assert_eq!(leanview::render_text(&document, 80), "after");
     }
 }
 
