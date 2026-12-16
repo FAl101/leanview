@@ -340,6 +340,37 @@ pub fn render_text_with_css(root: &Node, width: usize) -> String {
     let lines = wrap(&out, width.max(12));
     lines.trim().to_owned()
 }
+
+/// Renders the current text-flow layout to a standalone SVG image.
+/// This is an intentionally minimal paint backend: one glyph grid, no CSS boxes yet.
+pub fn render_svg(root: &Node, width: usize) -> String {
+    let width = width.clamp(160, 4096);
+    let columns = ((width.saturating_sub(32)) / 9).max(12);
+    let text = render_text_with_css(root, columns);
+    let lines: Vec<_> = text.lines().collect();
+    let line_height = 22usize;
+    let height = (lines.len().max(1) * line_height + 32).min(16384);
+    let mut svg = format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><rect width=\"100%\" height=\"100%\" fill=\"#fff\"/><g fill=\"#202124\" font-family=\"Arial, sans-serif\" font-size=\"16\">"
+    );
+    for (index, line) in lines.iter().enumerate() {
+        let baseline = 26 + index * line_height;
+        svg.push_str(&format!(
+            "<text x=\"16\" y=\"{baseline}\">{}</text>",
+            escape_xml(line)
+        ));
+    }
+    svg.push_str("</g></svg>");
+    svg
+}
+
+fn escape_xml(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
+}
 fn collect_styles(node: &Node, rules: &mut Vec<CssRule>) {
     if let Node::Element { name, children, .. } = node {
         if name == "style" {
@@ -580,6 +611,14 @@ mod tests {
             "<style>#keep { display:inline } .item { display:none }</style><span id='keep' class='item'>shown</span>",
         );
         assert_eq!(render_text(&dom, 80), "shown");
+    }
+
+    #[test]
+    fn svg_painter_escapes_text_and_respects_viewport_width() {
+        let dom = parse("<p>left &lt; right</p>");
+        let svg = render_svg(&dom, 640);
+        assert!(svg.contains("width=\"640\""));
+        assert!(svg.contains("left &lt; right"));
     }
 }
 
