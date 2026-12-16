@@ -418,38 +418,35 @@ impl SvgPainter<'_> {
         let background = style_value(name, attrs, self.rules, "background-color")
             .or_else(|| style_value(name, attrs, self.rules, "background"))
             .filter(|v| is_safe_color(v));
-        let text = inline_children_text(children, self.rules);
-        let content_width = self.viewport_width.saturating_sub(32 + padding * 2).max(40);
-        let char_width = ((font_size as f32) * 0.56).ceil() as usize;
-        let lines = wrap(&text, (content_width / char_width.max(1)).max(1));
-        let line_count = lines.lines().count().max(1);
-        let line_height = (font_size * 3 / 2).max(20);
-        let content_height = line_count * line_height;
-        let x = 16 + padding;
-        let y = self.y + margin;
-        let box_height = content_height + padding * 2;
-        if let Some(bg) = background {
-            self.body.push_str(&format!(
-                "<rect x=\"16\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
-                y.saturating_sub(padding),
-                self.viewport_width.saturating_sub(32),
-                box_height,
-                escape_xml(&bg)
-            ));
-        }
-        let bold = name.starts_with('h') || name == "strong" || name == "b";
-        for (i, line) in lines.lines().enumerate() {
-            let baseline = y + padding + font_size + i * line_height;
-            self.body.push_str(&format!("<text x=\"{x}\" y=\"{baseline}\" fill=\"{}\" font-family=\"Arial, sans-serif\" font-size=\"{font_size}\"{}>{}</text>", escape_xml(&color), if bold { " font-weight=\"bold\"" } else { "" }, escape_xml(line)));
-        }
-        self.y = y + box_height + margin;
+        self.y = self.y.saturating_add(margin);
+        let mut inline = String::new();
         for child in children {
             if let Node::Element { name, attrs, .. } = child {
                 if !self.is_hidden(name, attrs) && self.is_block(name, attrs) {
+                    self.paint_text(
+                        &inline,
+                        &color,
+                        font_size,
+                        background.as_deref(),
+                        0,
+                        padding,
+                    );
+                    inline.clear();
                     self.paint_block(child);
+                    continue;
                 }
             }
+            inline.push_str(&inline_text(child, self.rules));
         }
+        self.paint_text(
+            &inline,
+            &color,
+            font_size,
+            background.as_deref(),
+            0,
+            padding,
+        );
+        self.y = self.y.saturating_add(margin);
     }
     fn is_hidden(&self, name: &str, attrs: &[(String, String)]) -> bool {
         style_value(name, attrs, self.rules, "display").as_deref() == Some("none")
@@ -521,20 +518,6 @@ fn inline_text(node: &Node, rules: &[CssRule]) -> String {
                 .join(" ")
         }
     }
-}
-fn inline_children_text(children: &[Node], rules: &[CssRule]) -> String {
-    children
-        .iter()
-        .filter(|child| match child {
-            Node::Element { name, attrs, .. } => {
-                !element_is_block(name, attrs, rules)
-                    && style_value(name, attrs, rules, "display").as_deref() != Some("none")
-            }
-            Node::Text(_) => true,
-        })
-        .map(|child| inline_text(child, rules))
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 fn element_is_block(name: &str, attrs: &[(String, String)], rules: &[CssRule]) -> bool {
     match style_value(name, attrs, rules, "display").as_deref() {
@@ -819,6 +802,16 @@ mod tests {
         let svg = render_svg(&dom, 640);
         assert!(svg.contains("fill=\"#eee\""));
         assert!(svg.contains("fill=\"#123456\""));
+    }
+
+    #[test]
+    fn svg_painter_preserves_nested_block_order() {
+        let dom = parse("<div>outer<section>inner</section>tail</div>");
+        let svg = render_svg(&dom, 640);
+        let outer = svg.find("outer").unwrap();
+        let inner = svg.find("inner").unwrap();
+        let tail = svg.find("tail").unwrap();
+        assert!(outer < inner && inner < tail);
     }
 }
 
