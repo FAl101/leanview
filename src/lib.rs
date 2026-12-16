@@ -1,0 +1,451 @@
+//! Small, dependency-free HTML document pipeline for the Leanview experiment.
+//! This is intentionally a forgiving subset parser, not a WHATWG HTML parser.
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Node {
+    Element {
+        name: String,
+        attrs: Vec<(String, String)>,
+        children: Vec<Node>,
+    },
+    Text(String),
+}
+
+impl Node {
+    fn element(name: impl Into<String>, attrs: Vec<(String, String)>) -> Self {
+        Self::Element {
+            name: name.into(),
+            attrs,
+            children: Vec::new(),
+        }
+    }
+    fn name(&self) -> Option<&str> {
+        match self {
+            Self::Element { name, .. } => Some(name),
+            Self::Text(_) => None,
+        }
+    }
+    fn children_mut(&mut self) -> &mut Vec<Node> {
+        match self {
+            Self::Element { children, .. } => children,
+            Self::Text(_) => unreachable!(),
+        }
+    }
+}
+
+/// Parses useful HTML into a small DOM-like tree. Handles quoted attributes,
+/// comments, void elements, common implicit closes, and raw-text elements.
+pub fn parse(input: &str) -> Node {
+    let mut stack = vec![Node::element("document", Vec::new())];
+    let mut pos = 0;
+    while pos < input.len() {
+        let rest = &input[pos..];
+        let Some(open_rel) = rest.find('<') else {
+            push_text(&mut stack, rest);
+            break;
+        };
+        if open_rel > 0 {
+            push_text(&mut stack, &rest[..open_rel]);
+            pos += open_rel;
+        }
+        let rest = &input[pos..];
+        if rest.starts_with("<!--") {
+            if let Some(end) = rest.find("-->") {
+                pos += end + 3;
+                continue;
+            }
+            break;
+        }
+        let Some(end) = tag_end(rest) else {
+            push_text(&mut stack, rest);
+            break;
+        };
+        let raw = rest[1..end].trim();
+        pos += end + 1;
+        if raw.is_empty() || raw.starts_with('!') || raw.starts_with('?') {
+            continue;
+        }
+        if let Some(closing) = raw.strip_prefix('/') {
+            let name = first_name(closing);
+            close_element(&mut stack, &name);
+            continue;
+        }
+        let self_closing = raw.ends_with('/');
+        let (name, attrs) = parse_start_tag(raw.trim_end_matches('/'));
+        if name.is_empty() {
+            continue;
+        }
+        // A small subset of the browser's implied end-tag behavior.
+        if name == "li" {
+            close_element(&mut stack, "li");
+        }
+        if name == "p" || is_block(&name) {
+            close_element(&mut stack, "p");
+        }
+        if name == "tr" {
+            close_element(&mut stack, "tr");
+        }
+        if name == "td" || name == "th" {
+            close_element(&mut stack, "td");
+            close_element(&mut stack, "th");
+        }
+        let void = is_void(&name);
+        if void || self_closing {
+            stack
+                .last_mut()
+                .unwrap()
+                .children_mut()
+                .push(Node::element(name.clone(), attrs));
+        } else {
+            stack.push(Node::element(name.clone(), attrs));
+        }
+
+        if matches!(name.as_str(), "script" | "style" | "textarea" | "title") {
+            let marker = format!("</{name}");
+            if let Some(rel) = input[pos..].to_ascii_lowercase().find(&marker) {
+                let raw_text = &input[pos..pos + rel];
+                if !raw_text.is_empty() {
+                    stack.last_mut().unwrap().children_mut().push(Node::Text(
+                        if name == "textarea" || name == "title" {
+                            decode_entities(raw_text)
+                        } else {
+                            raw_text.to_owned()
+                        },
+                    ));
+                }
+                pos += rel;
+                if let Some(close_end) = input[pos..].find('>') {
+                    pos += close_end + 1;
+                }
+                let node = stack.pop().unwrap();
+                stack.last_mut().unwrap().children_mut().push(node);
+            } else {
+                break;
+            }
+        }
+    }
+    while stack.len() > 1 {
+        let node = stack.pop().unwrap();
+        stack.last_mut().unwrap().children_mut().push(node);
+    }
+    stack.pop().unwrap()
+}
+
+fn tag_end(s: &str) -> Option<usize> {
+    let mut quote = None;
+    for (i, ch) in s.char_indices().skip(1) {
+        match (quote, ch) {
+            (Some(q), c) if q == c => quote = None,
+            (None, '\'' | '"') => quote = Some(ch),
+            (None, '>') => return Some(i),
+            _ => {}
+        }
+    }
+    None
+}
+fn first_name(s: &str) -> String {
+    s.split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+fn parse_start_tag(raw: &str) -> (String, Vec<(String, String)>) {
+    let bytes = raw.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    let name = raw[..i].to_ascii_lowercase();
+    let mut attrs = Vec::new();
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        if i == bytes.len() {
+            break;
+        }
+        let start = i;
+        while i < bytes.len() && !bytes[i].is_ascii_whitespace() && !matches!(bytes[i], b'=' | b'/')
+        {
+            i += 1;
+        }
+        if start == i {
+            i += 1;
+            continue;
+        }
+        let key = raw[start..i].to_ascii_lowercase();
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut value = String::new();
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && matches!(bytes[i], b'\'' | b'"') {
+                let quote = bytes[i];
+                i += 1;
+                let start = i;
+                while i < bytes.len() && bytes[i] != quote {
+                    i += 1;
+                }
+                value = raw[start..i].to_owned();
+                if i < bytes.len() {
+                    i += 1;
+                }
+            } else {
+                let start = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                value = raw[start..i].trim_end_matches('/').to_owned();
+            }
+        }
+        if !attrs.iter().any(|(k, _)| k == &key) {
+            attrs.push((key, decode_entities(&value)));
+        }
+    }
+    (name, attrs)
+}
+fn close_element(stack: &mut Vec<Node>, name: &str) {
+    if name.is_empty() {
+        return;
+    }
+    if let Some(index) = stack.iter().rposition(|node| node.name() == Some(name)) {
+        while stack.len() > index {
+            let node = stack.pop().unwrap();
+            stack.last_mut().unwrap().children_mut().push(node);
+        }
+    }
+}
+fn push_text(stack: &mut [Node], text: &str) {
+    if !text.is_empty() {
+        stack
+            .last_mut()
+            .unwrap()
+            .children_mut()
+            .push(Node::Text(decode_entities(text)));
+    }
+}
+fn is_void(s: &str) -> bool {
+    matches!(
+        s,
+        "area"
+            | "base"
+            | "br"
+            | "col"
+            | "embed"
+            | "hr"
+            | "img"
+            | "input"
+            | "link"
+            | "meta"
+            | "param"
+            | "source"
+            | "track"
+            | "wbr"
+    )
+}
+fn is_block(s: &str) -> bool {
+    matches!(
+        s,
+        "address"
+            | "article"
+            | "aside"
+            | "blockquote"
+            | "div"
+            | "dl"
+            | "fieldset"
+            | "footer"
+            | "form"
+            | "h1"
+            | "h2"
+            | "h3"
+            | "h4"
+            | "h5"
+            | "h6"
+            | "header"
+            | "hr"
+            | "main"
+            | "nav"
+            | "ol"
+            | "p"
+            | "pre"
+            | "section"
+            | "table"
+            | "ul"
+    )
+}
+
+fn decode_entities(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s;
+    while let Some(i) = rest.find('&') {
+        out.push_str(&rest[..i]);
+        rest = &rest[i..];
+        let Some(end) = rest.find(';').filter(|&n| n <= 16) else {
+            out.push('&');
+            rest = &rest[1..];
+            continue;
+        };
+        let entity = &rest[1..end];
+        let decoded = match entity {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" | "#39" => Some('\''),
+            "nbsp" => Some(' '),
+            _ if entity.starts_with("#x") || entity.starts_with("#X") => {
+                u32::from_str_radix(&entity[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+            }
+            _ if entity.starts_with('#') => {
+                entity[1..].parse::<u32>().ok().and_then(char::from_u32)
+            }
+            _ => None,
+        };
+        if let Some(ch) = decoded {
+            out.push(ch);
+        } else {
+            out.push_str(&rest[..=end]);
+        }
+        rest = &rest[end + 1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Emits a readable, line-oriented text view; useful as the first layout backend.
+pub fn render_text(root: &Node, width: usize) -> String {
+    let mut out = String::new();
+    render_node(root, &mut out);
+    let lines = wrap(&out, width.max(12));
+    lines.trim().to_owned()
+}
+fn render_node(node: &Node, out: &mut String) {
+    match node {
+        Node::Text(text) => append_inline(out, text),
+        Node::Element {
+            name,
+            attrs,
+            children,
+        } => {
+            if matches!(
+                name.as_str(),
+                "head" | "script" | "style" | "noscript" | "template"
+            ) {
+                return;
+            }
+            let block = is_block(name) || name == "li" || name == "br";
+            if block {
+                ensure_blank_line(out);
+            }
+            if name.starts_with('h') && name.len() == 2 && name.as_bytes()[1].is_ascii_digit() {
+                let level = (name.as_bytes()[1] - b'0') as usize;
+                out.push_str(&"#".repeat(7 - level));
+                out.push(' ');
+            }
+            if name == "li" {
+                out.push_str("• ");
+            }
+            if name == "img" {
+                if let Some((_, alt)) = attrs.iter().find(|(k, _)| k == "alt") {
+                    append_inline(out, alt);
+                }
+            } else {
+                for child in children {
+                    render_node(child, out);
+                }
+            }
+            if name == "a" {
+                if let Some((_, href)) = attrs.iter().find(|(k, _)| k == "href") {
+                    if !href.is_empty() {
+                        out.push_str(" <");
+                        out.push_str(href);
+                        out.push('>');
+                    }
+                }
+            }
+            if block {
+                trim_spaces(out);
+                if !out.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+        }
+    }
+}
+fn append_inline(out: &mut String, s: &str) {
+    let normalized = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if normalized.is_empty() {
+        return;
+    }
+    if !out.is_empty() && !out.ends_with([' ', '\n']) {
+        out.push(' ');
+    }
+    out.push_str(&normalized);
+}
+fn ensure_blank_line(out: &mut String) {
+    trim_spaces(out);
+    if !out.is_empty() && !out.ends_with("\n\n") {
+        if out.ends_with('\n') {
+            out.push('\n');
+        } else {
+            out.push_str("\n\n");
+        }
+    }
+}
+fn trim_spaces(out: &mut String) {
+    while out.ends_with(' ') {
+        out.pop();
+    }
+}
+fn wrap(s: &str, width: usize) -> String {
+    let mut result = String::new();
+    for paragraph in s.split('\n') {
+        if paragraph.is_empty() {
+            result.push('\n');
+            continue;
+        }
+        let mut col = 0;
+        for word in paragraph.split_whitespace() {
+            let len = word.chars().count();
+            if col > 0 && col + 1 + len > width {
+                result.push('\n');
+                col = 0;
+            }
+            if col > 0 {
+                result.push(' ');
+                col += 1;
+            }
+            result.push_str(word);
+            col += len;
+        }
+        result.push('\n');
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn comments_and_quoted_gt_do_not_break_tokens() {
+        let dom = parse("<p title=\"a > b\">one<!-- ignore -->two</p>");
+        assert_eq!(render_text(&dom, 80), "one two");
+    }
+    #[test]
+    fn raw_script_text_is_not_visible() {
+        let dom = parse("<p>before</p><script>if (a < b) x()</script><p>after</p>");
+        assert_eq!(render_text(&dom, 80), "before\n\n\nafter");
+    }
+    #[test]
+    fn links_entities_and_wrapping_work() {
+        let dom = parse("<h1>A &amp; B</h1><a href='/x'>Read</a>");
+        assert_eq!(render_text(&dom, 12), "###### A & B\n\nRead </x>");
+    }
+}
+
