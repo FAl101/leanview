@@ -16,7 +16,7 @@ Last updated: 2026-12-17
 - `src/lib.rs` has a hand-built HTML subset parser, basic CSS cascade and simple SVG flow painter, text renderer, script collection/body mutation helpers.
 - `src/main.rs` has HTTP(S) loading through ureq, Boa JavaScript with a minimal `document.body` shim, script loop/recursion limits, CLI text/SVG output, and `--desktop` entrypoint.
 - JavaScript, DOM, CSS, security, media, and site compatibility remain extremely limited. YouTube playback does not work. No repeatable CPU benchmark has been run; do not claim measured performance improvements.
-- Successful latest CI: GitHub Actions run 46, ID `49879759844`, commit `5dd3775d24aad0a8c36233cceba9cf079224f9e0`. It ran `cargo test --release` and `cargo build --release` successfully. Artifact: `leanview-windows-x86_64` (Windows executable ZIP), available from that Actions run for 90 days.
+- Successful latest CI: GitHub Actions run 47, ID `49880284131`, commit `b19ec4bf38f0170976d7cdc3a828b8562d37fcee` (handoff-only change after the same code passed in run 46). It ran `cargo test --release` and `cargo build --release` successfully. Artifact: `leanview-windows-x86_64` (Windows executable ZIP), available from that Actions run for 90 days.
 - The F: mirror has current `Cargo.toml`, source, README, and workflow. Its `Cargo.lock` is stale/minimal because local network/dependency fetching was unavailable; CI successfully resolves dependencies without `--locked`.
 
 ## Build and run
