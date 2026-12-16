@@ -1,13 +1,8 @@
 //! Event-driven native window and lightweight software surface for Leanview.
 //! This is a browser shell around Leanview's own HTML pipeline; it does not embed a WebView.
-use std::{
-    num::NonZeroU32,
-    rc::Rc,
-    sync::mpsc,
-    thread,
-};
 use fontdue::{Font, FontSettings};
 use softbuffer::{Context, Surface};
+use std::{num::NonZeroU32, rc::Rc, sync::mpsc, thread};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
@@ -107,7 +102,13 @@ impl BrowserApp {
         let size = window.inner_size();
         let width = size.width.max(1);
         let height = size.height.max(1);
-        if surface.resize(NonZeroU32::new(width).unwrap(), NonZeroU32::new(height).unwrap()).is_err() {
+        if surface
+            .resize(
+                NonZeroU32::new(width).unwrap(),
+                NonZeroU32::new(height).unwrap(),
+            )
+            .is_err()
+        {
             return;
         }
         let Ok(mut frame) = surface.buffer_mut() else {
@@ -122,16 +123,46 @@ impl BrowserApp {
         if let Some(font) = &self.font {
             draw_text(&mut frame, w, h, font, 30, 22, 16.0, &self.address, TEXT);
             if self.loading {
-                draw_text(&mut frame, w, h, font, 30, 45, 11.0, "Loading page in background…", MUTED);
+                draw_text(
+                    &mut frame,
+                    w,
+                    h,
+                    font,
+                    30,
+                    45,
+                    11.0,
+                    "Loading page in background…",
+                    MUTED,
+                );
             } else {
-                draw_text(&mut frame, w, h, font, 30, 45, 11.0, "Leanview • Enter URL and press Enter • Ctrl+L focuses address", MUTED);
+                draw_text(
+                    &mut frame,
+                    w,
+                    h,
+                    font,
+                    30,
+                    45,
+                    11.0,
+                    "Leanview • Enter URL and press Enter • Ctrl+L focuses address",
+                    MUTED,
+                );
             }
             let available = width.saturating_sub(64) as usize;
             let columns = (available / 9).max(16);
             let lines = wrap_text(&self.page, columns);
             let visible = (height.saturating_sub(100) / 23) as usize;
             for (row, line) in lines.iter().skip(self.scroll).take(visible).enumerate() {
-                draw_text(&mut frame, w, h, font, 28, 88 + row as i32 * 23, 16.0, line, TEXT);
+                draw_text(
+                    &mut frame,
+                    w,
+                    h,
+                    font,
+                    28,
+                    88 + row as i32 * 23,
+                    16.0,
+                    line,
+                    TEXT,
+                );
             }
             if self.editing {
                 let caret_x = 30 + (self.address.chars().count() as i32 * 9).min(width as i32 - 50);
@@ -176,7 +207,8 @@ impl ApplicationHandler<UserEvent> for BrowserApp {
         match event {
             UserEvent::PageLoaded(id, result) if id == self.request_id => {
                 self.loading = false;
-                self.page = result.unwrap_or_else(|error| format!("Could not load page:\n\n{error}"));
+                self.page =
+                    result.unwrap_or_else(|error| format!("Could not load page:\n\n{error}"));
                 self.scroll = 0;
                 self.redraw();
             }
@@ -193,16 +225,26 @@ impl ApplicationHandler<UserEvent> for BrowserApp {
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 match delta {
-                    MouseScrollDelta::LineDelta(_, y) if y < 0.0 => self.scroll = self.scroll.saturating_add(3),
-                    MouseScrollDelta::LineDelta(_, y) if y > 0.0 => self.scroll = self.scroll.saturating_sub(3),
-                    MouseScrollDelta::PixelDelta(pos) if pos.y < 0.0 => self.scroll = self.scroll.saturating_add(3),
-                    MouseScrollDelta::PixelDelta(pos) if pos.y > 0.0 => self.scroll = self.scroll.saturating_sub(3),
+                    MouseScrollDelta::LineDelta(_, y) if y < 0.0 => {
+                        self.scroll = self.scroll.saturating_add(3)
+                    }
+                    MouseScrollDelta::LineDelta(_, y) if y > 0.0 => {
+                        self.scroll = self.scroll.saturating_sub(3)
+                    }
+                    MouseScrollDelta::PixelDelta(pos) if pos.y < 0.0 => {
+                        self.scroll = self.scroll.saturating_add(3)
+                    }
+                    MouseScrollDelta::PixelDelta(pos) if pos.y > 0.0 => {
+                        self.scroll = self.scroll.saturating_sub(3)
+                    }
                     _ => {}
                 }
                 self.redraw();
             }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                if self.control && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("l")) {
+                if self.control
+                    && matches!(&event.logical_key, Key::Character(c) if c.eq_ignore_ascii_case("l"))
+                {
                     self.editing = true;
                     self.redraw();
                     return;
@@ -251,7 +293,14 @@ fn system_font() -> Option<Font> {
     db.load_system_fonts();
     let id = db.faces().next()?.id;
     db.with_face_data(id, |bytes, index| {
-        Font::from_bytes(bytes, FontSettings { collection_index: index, ..FontSettings::default() }).ok()
+        Font::from_bytes(
+            bytes,
+            FontSettings {
+                collection_index: index,
+                ..FontSettings::default()
+            },
+        )
+        .ok()
     })?
 }
 
@@ -283,20 +332,44 @@ fn wrap_text(text: &str, columns: usize) -> Vec<String> {
     output
 }
 
-fn fill_rect(frame: &mut [u32], width: usize, height: usize, x: i32, y: i32, rw: i32, rh: i32, color: u32) {
+fn fill_rect(
+    frame: &mut [u32],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+    rw: i32,
+    rh: i32,
+    color: u32,
+) {
     let left = x.max(0) as usize;
     let top = y.max(0) as usize;
     let right = (x + rw).max(0).min(width as i32) as usize;
     let bottom = (y + rh).max(0).min(height as i32) as usize;
-    if left >= right || top >= bottom { return; }
+    if left >= right || top >= bottom {
+        return;
+    }
     for row in top..bottom {
         frame[row * width + left..row * width + right].fill(color);
     }
 }
 
-fn draw_text(frame: &mut [u32], width: usize, height: usize, font: &Font, mut x: i32, y: i32, px: f32, text: &str, color: u32) {
+fn draw_text(
+    frame: &mut [u32],
+    width: usize,
+    height: usize,
+    font: &Font,
+    mut x: i32,
+    y: i32,
+    px: f32,
+    text: &str,
+    color: u32,
+) {
     for ch in text.chars() {
-        if ch == '\t' { x += (px as i32) * 2; continue; }
+        if ch == '\t' {
+            x += (px as i32) * 2;
+            continue;
+        }
         let (metrics, bitmap) = font.rasterize(ch, px);
         let top = y + (px as i32 - metrics.height as i32) / 2 - metrics.ymin;
         for gy in 0..metrics.height {
@@ -313,3 +386,4 @@ fn draw_text(frame: &mut [u32], width: usize, height: usize, font: &Font, mut x:
         x += metrics.advance_width.round() as i32;
     }
 }
+
