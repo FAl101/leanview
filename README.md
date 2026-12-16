@@ -1,32 +1,29 @@
 # Leanview
 
-Leanview is an experimental browser engine written in Rust. It does not embed a system WebView or Chromium.
+Leanview is an experimental browser engine and native desktop shell written in Rust. It does not embed WebView2, Chromium, or another system web view.
 
 ## Current milestone
 
-Leanview includes an optional native desktop shell (`leanview --desktop [URL]`) built with winit and softbuffer. It opens a native window, draws its own address bar and page text, performs network page loads on a worker thread, and sleeps between window events to avoid a continuous redraw loop. It does not use WebView2. Use Ctrl+L to focus the address field, Enter to navigate, and the mouse wheel or Page Up/Down to scroll.
+Run `cargo run -- --desktop [URL]` to open the native window. The shell draws an address bar and page text through winit and softbuffer, loads pages on a worker thread, and waits for input or window events between redraws. Use Ctrl+L to focus the address field, Enter to navigate, and the mouse wheel or Page Up/Down to scroll.
 
-
-The dependency-free prototype parses a small subset of HTML into a document tree and emits a readable text view. It handles common void elements, comments, raw text, common entities, a small CSS cascade (`tag`, `.class`, `#id`, inline rules), `display`/`visibility`, and an SVG block-flow painter with basic margins, padding, font sizing, and colors. This is an engine experiment, not yet a graphical browser. It does not run JavaScript, load media, or implement the browser APIs needed by YouTube or most modern sites.
-
-Run with an HTML file path, an HTTP(S) URL, or pipe HTML on standard input:
+The engine can fetch an HTML page and a limited number of linked stylesheets and classic scripts. It parses a practical HTML subset, applies basic tag/class/id and inline CSS rules, paints simple SVG box-flow output, and runs JavaScript with Boa using a small `document.body` shim and execution limits. The CLI can also render text or SVG:
 
 ```powershell
 cargo run -- page.html
 Get-Content page.html -Raw | cargo run
-cargo run -- page.html --svg=page.svg --width=1024
 cargo run -- https://example.com
+cargo run -- page.html --svg=page.svg --width=1024
+cargo run -- --desktop https://example.com
 ```
 
-## Roadmap
+This is not yet a general-purpose browser. The desktop view currently displays extracted page text; standards-compliant DOM and layout, interaction events, forms, cookies, images, video/audio decoding, GPU compositing, and site compatibility are not implemented. YouTube playback is not supported. The project has no repeatable CPU or memory benchmark yet, so performance claims still need measurement.
 
-1. Separate tokenizer, DOM, and renderer into library modules with focused fixtures.
-2. Add CSS parsing, computed styles, block/inline layout, and deterministic raster output.
-3. Add networking and navigation after the document pipeline is testable.
-4. Add a native desktop shell and benchmark idle CPU, load CPU, and memory on repeatable pages.
-5. Add JavaScript only after origin boundaries and process isolation are designed.
+## Next engineering milestones
+
+1. Build a real DOM API and event loop with clear origin and execution boundaries.
+2. Replace text-only desktop display with block and inline layout plus raster output.
+3. Add images, fonts, and subresource loading with bounded memory and concurrency.
+4. Profile idle, scrolling, and page-load CPU and memory on repeatable test pages.
+5. Add media pipelines only after the document, JavaScript, and security foundations are in place.
 
 Compatibility, security, and performance are not production-ready. Do not use this prototype for sensitive browsing.
-
-
-HTTP(S) navigation fetches the HTML document and up to 16 linked stylesheets. Other subresources, A Rust JavaScript interpreter runs inline and up to eight fetched external classic scripts with a minimal `document.body.innerText`/`textContent`/`innerHTML` shim and loop/recursion limits. Per-request network timeouts and a 45-second resource-load budget cap page loading. The full DOM, events, cookies, forms, images, and media remain unimplemented; this is not a YouTube-capable browser.
