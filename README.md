@@ -4,7 +4,7 @@ Leanview is an experimental browser engine written in Rust. It does not embed a 
 
 ## Current milestone
 
-The dependency-free prototype parses a small subset of HTML into a document tree and emits a readable text view. It handles common void elements, skips comments and non-rendered `head`/`script`/`style` content, and decodes a few common entities. This is an engine experiment, not yet a graphical browser.
+The dependency-free prototype parses a small subset of HTML into a document tree and emits a readable text view. It handles common void elements, comments, raw text, common entities, a small CSS cascade (`tag`, `.class`, `#id`, inline rules), and `display`/`visibility` flow. This is an engine experiment, not yet a graphical browser. It does not run JavaScript, load media, or implement the browser APIs needed by YouTube or most modern sites.
 
 Run with an HTML file path, or pipe HTML on standard input:
 
