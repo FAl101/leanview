@@ -320,12 +320,125 @@ fn decode_entities(s: &str) -> String {
 
 /// Emits a readable, line-oriented text view; useful as the first layout backend.
 pub fn render_text(root: &Node, width: usize) -> String {
+    render_text_with_css(root, width)
+}
+
+#[derive(Clone)]
+struct CssRule {
+    selector: String,
+    declarations: Vec<(String, String)>,
+    order: usize,
+}
+
+/// Applies a deliberately small CSS subset: tag, `.class`, `#id`, tag.class,
+/// `display`, and `visibility`. Inline declarations take precedence.
+pub fn render_text_with_css(root: &Node, width: usize) -> String {
+    let mut rules = Vec::new();
+    collect_styles(root, &mut rules);
     let mut out = String::new();
-    render_node(root, &mut out);
+    render_node(root, &mut out, &rules);
     let lines = wrap(&out, width.max(12));
     lines.trim().to_owned()
 }
-fn render_node(node: &Node, out: &mut String) {
+fn collect_styles(node: &Node, rules: &mut Vec<CssRule>) {
+    if let Node::Element { name, children, .. } = node {
+        if name == "style" {
+            let mut css = String::new();
+            for child in children {
+                if let Node::Text(text) = child {
+                    css.push_str(text);
+                }
+            }
+            for (order, rule) in css.split('}').enumerate() {
+                let Some((selectors, declarations)) = rule.split_once('{') else {
+                    continue;
+                };
+                let declarations: Vec<_> = declarations
+                    .split(';')
+                    .filter_map(|pair| {
+                        let (key, value) = pair.split_once(':')?;
+                        Some((
+                            key.trim().to_ascii_lowercase(),
+                            value.trim().to_ascii_lowercase(),
+                        ))
+                    })
+                    .collect();
+                for selector in selectors
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.contains([' ', ':', '[', '>']))
+                {
+                    rules.push(CssRule {
+                        selector: selector.to_owned(),
+                        declarations: declarations.clone(),
+                        order: rules.len() + order,
+                    });
+                }
+            }
+        }
+        for child in children {
+            collect_styles(child, rules);
+        }
+    }
+}
+fn style_value(
+    name: &str,
+    attrs: &[(String, String)],
+    rules: &[CssRule],
+    property: &str,
+) -> Option<String> {
+    let mut result = None;
+    for rule in rules {
+        if selector_matches(&rule.selector, name, attrs) {
+            if let Some((_, value)) = rule.declarations.iter().find(|(key, _)| key == property) {
+                result = Some((rule.order, 1u8, value.clone()));
+            }
+        }
+    }
+    let specificity = attrs
+        .iter()
+        .find(|(k, _)| k == "id")
+        .map(|_| 100u8)
+        .unwrap_or(0)
+        + attrs
+            .iter()
+            .find(|(k, _)| k == "class")
+            .map(|(_, v)| v.split_whitespace().count() as u8 * 10)
+            .unwrap_or(0)
+        + 1;
+    for (key, value) in attrs.iter().filter(|(k, _)| k == "style") {
+        let _ = key;
+        for declaration in value.split(';') {
+            if let Some((k, v)) = declaration.split_once(':') {
+                if k.trim().eq_ignore_ascii_case(property) {
+                    result = Some((usize::MAX, specificity, v.trim().to_ascii_lowercase()));
+                }
+            }
+        }
+    }
+    result.map(|(_, _, value)| value)
+}
+fn selector_matches(selector: &str, name: &str, attrs: &[(String, String)]) -> bool {
+    if selector == name {
+        return true;
+    }
+    if let Some(id) = selector.strip_prefix('#') {
+        return attrs.iter().any(|(k, v)| k == "id" && v == id);
+    }
+    if let Some(class) = selector.strip_prefix('.') {
+        return attrs
+            .iter()
+            .any(|(k, v)| k == "class" && v.split_whitespace().any(|c| c == class));
+    }
+    if let Some((tag, class)) = selector.split_once('.') {
+        return tag == name
+            && attrs
+                .iter()
+                .any(|(k, v)| k == "class" && v.split_whitespace().any(|c| c == class));
+    }
+    false
+}
+fn render_node(node: &Node, out: &mut String, rules: &[CssRule]) {
     match node {
         Node::Text(text) => append_inline(out, text),
         Node::Element {
@@ -339,7 +452,16 @@ fn render_node(node: &Node, out: &mut String) {
             ) {
                 return;
             }
-            let block = is_block(name) || name == "li" || name == "br";
+            if style_value(name, attrs, rules, "display").as_deref() == Some("none")
+                || style_value(name, attrs, rules, "visibility").as_deref() == Some("hidden")
+            {
+                return;
+            }
+            let block = match style_value(name, attrs, rules, "display").as_deref() {
+                Some("block" | "flex" | "grid" | "table") => true,
+                Some("inline" | "inline-block" | "contents") => false,
+                _ => is_block(name) || name == "li" || name == "br",
+            };
             if block {
                 ensure_blank_line(out);
             }
@@ -357,7 +479,7 @@ fn render_node(node: &Node, out: &mut String) {
                 }
             } else {
                 for child in children {
-                    render_node(child, out);
+                    render_node(child, out, rules);
                 }
             }
             if name == "a" {
@@ -446,6 +568,14 @@ mod tests {
     fn links_entities_and_wrapping_work() {
         let dom = parse("<h1>A &amp; B</h1><a href='/x'>Read</a>");
         assert_eq!(render_text(&dom, 12), "###### A & B\nRead </x>");
+    }
+
+    #[test]
+    fn css_hides_content_and_changes_display_flow() {
+        let dom = parse(
+            "<style>.gone { display:none } span { display:block }</style><p>one <span>two</span><b class='gone'>secret</b></p>",
+        );
+        assert_eq!(render_text(&dom, 80), "one\n\ntwo");
     }
 }
 
