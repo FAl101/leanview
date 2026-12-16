@@ -2,7 +2,7 @@
 //! This is a browser shell around Leanview's own HTML pipeline; it does not embed a WebView.
 use fontdue::{Font, FontSettings};
 use softbuffer::{Context, Surface};
-use std::{num::NonZeroU32, rc::Rc, sync::mpsc, thread};
+use std::{num::NonZeroU32, path::Path, rc::Rc, sync::mpsc, thread};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
@@ -93,16 +93,10 @@ impl BrowserApp {
         self.navigate(self.history[next].clone(), false);
     }
 
-    fn navigate(&mut self, mut target: String, record_history: bool) {
+    fn navigate(&mut self, target: String, record_history: bool) {
+        let target = normalize_target(target.trim());
         if target.is_empty() {
             return;
-        }
-        if !target.contains("://")
-            && !target.starts_with('/')
-            && !target.starts_with('.')
-            && (target.starts_with("www.") || target.contains('.'))
-        {
-            target = format!("https://{target}");
         }
         if record_history && self.history.get(self.history_index.unwrap_or(usize::MAX)) != Some(&target) {
             let keep = self.history_index.map_or(0, |index| index + 1);
@@ -351,6 +345,43 @@ impl ApplicationHandler<UserEvent> for BrowserApp {
             WindowEvent::RedrawRequested => self.paint(),
             _ => {}
         }
+    }
+}
+
+
+fn normalize_target(target: &str) -> String {
+    let target = target.trim();
+    if target.is_empty() || target.contains("://") {
+        return target.to_owned();
+    }
+    if Path::new(target).is_file()
+        || target.starts_with('/')
+        || target.starts_with("./")
+        || target.starts_with("../")
+        || target.contains('\\')
+    {
+        return target.to_owned();
+    }
+    if target.starts_with("localhost:")
+        || target.starts_with("127.0.0.1:")
+        || target.starts_with("[::1]")
+    {
+        format!("http://{target}")
+    } else {
+        format!("https://{target}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_target;
+
+    #[test]
+    fn normalizes_hosts_and_local_server_urls() {
+        assert_eq!(normalize_target("example.com"), "https://example.com");
+        assert_eq!(normalize_target("localhost:3000"), "http://localhost:3000");
+        assert_eq!(normalize_target("https://example.com"), "https://example.com");
+        assert_eq!(normalize_target("../page.html"), "../page.html");
     }
 }
 
