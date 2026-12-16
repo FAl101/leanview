@@ -341,27 +341,217 @@ pub fn render_text_with_css(root: &Node, width: usize) -> String {
     lines.trim().to_owned()
 }
 
-/// Renders the current text-flow layout to a standalone SVG image.
-/// This is an intentionally minimal paint backend: one glyph grid, no CSS boxes yet.
+/// Runs the block-flow and SVG paint passes for the supported HTML/CSS subset.
 pub fn render_svg(root: &Node, width: usize) -> String {
     let width = width.clamp(160, 4096);
-    let columns = ((width.saturating_sub(32)) / 9).max(12);
-    let text = render_text_with_css(root, columns);
-    let lines: Vec<_> = text.lines().collect();
-    let line_height = 22usize;
-    let height = (lines.len().max(1) * line_height + 32).min(16384);
-    let mut svg = format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><rect width=\"100%\" height=\"100%\" fill=\"#fff\"/><g fill=\"#202124\" font-family=\"Arial, sans-serif\" font-size=\"16\">"
-    );
-    for (index, line) in lines.iter().enumerate() {
-        let baseline = 26 + index * line_height;
-        svg.push_str(&format!(
-            "<text x=\"16\" y=\"{baseline}\">{}</text>",
-            escape_xml(line)
-        ));
+    let mut rules = Vec::new();
+    collect_styles(root, &mut rules);
+    let mut painter = SvgPainter {
+        body: String::new(),
+        y: 16,
+        viewport_width: width,
+        rules: &rules,
+    };
+    painter.paint_children(root);
+    let height = painter.y.saturating_add(16).clamp(64, 16384);
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width}\" height=\"{height}\" viewBox=\"0 0 {width} {height}\"><rect width=\"100%\" height=\"100%\" fill=\"#fff\"/>{}</svg>",
+        painter.body
+    )
+}
+
+struct SvgPainter<'a> {
+    body: String,
+    y: usize,
+    viewport_width: usize,
+    rules: &'a [CssRule],
+}
+impl SvgPainter<'_> {
+    fn paint_children(&mut self, node: &Node) {
+        let Node::Element { children, .. } = node else {
+            return;
+        };
+        let mut inline = String::new();
+        for child in children {
+            if let Node::Element { name, attrs, .. } = child {
+                if self.is_hidden(name, attrs) {
+                    continue;
+                }
+                if self.is_block(name, attrs) {
+                    self.paint_text(&inline, "#202124", 16, None, 0, 0);
+                    inline.clear();
+                    self.paint_block(child);
+                    continue;
+                }
+            }
+            inline.push_str(&inline_text(child, self.rules));
+        }
+        self.paint_text(&inline, "#202124", 16, None, 0, 0);
     }
-    svg.push_str("</g></svg>");
-    svg
+    fn paint_block(&mut self, node: &Node) {
+        let Node::Element {
+            name,
+            attrs,
+            children,
+        } = node
+        else {
+            return;
+        };
+        let font_size = css_px(style_value(name, attrs, self.rules, "font-size").as_deref())
+            .unwrap_or_else(|| match name.as_str() {
+                "h1" => 32,
+                "h2" => 26,
+                "h3" => 22,
+                "h4" => 19,
+                "h5" => 17,
+                "h6" => 16,
+                _ => 16,
+            });
+        let margin = css_px(style_value(name, attrs, self.rules, "margin").as_deref())
+            .unwrap_or(12)
+            .min(128);
+        let padding = css_px(style_value(name, attrs, self.rules, "padding").as_deref())
+            .unwrap_or(0)
+            .min(128);
+        let color =
+            style_value(name, attrs, self.rules, "color").unwrap_or_else(|| "#202124".into());
+        let background = style_value(name, attrs, self.rules, "background-color")
+            .or_else(|| style_value(name, attrs, self.rules, "background"))
+            .filter(|v| is_safe_color(v));
+        let text = inline_children_text(children, self.rules);
+        let content_width = self.viewport_width.saturating_sub(32 + padding * 2).max(40);
+        let char_width = ((font_size as f32) * 0.56).ceil() as usize;
+        let lines = wrap(&text, (content_width / char_width.max(1)).max(1));
+        let line_count = lines.lines().count().max(1);
+        let line_height = (font_size * 3 / 2).max(20);
+        let content_height = line_count * line_height;
+        let x = 16 + padding;
+        let y = self.y + margin;
+        let box_height = content_height + padding * 2;
+        if let Some(bg) = background {
+            self.body.push_str(&format!(
+                "<rect x=\"16\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"{}\"/>",
+                y.saturating_sub(padding),
+                self.viewport_width.saturating_sub(32),
+                box_height,
+                escape_xml(&bg)
+            ));
+        }
+        let bold = name.starts_with('h') || name == "strong" || name == "b";
+        for (i, line) in lines.lines().enumerate() {
+            let baseline = y + padding + font_size + i * line_height;
+            self.body.push_str(&format!("<text x=\"{x}\" y=\"{baseline}\" fill=\"{}\" font-family=\"Arial, sans-serif\" font-size=\"{font_size}\"{}>{}</text>", escape_xml(&color), if bold { " font-weight=\"bold\"" } else { "" }, escape_xml(line)));
+        }
+        self.y = y + box_height + margin;
+        for child in children {
+            if let Node::Element { name, attrs, .. } = child {
+                if !self.is_hidden(name, attrs) && self.is_block(name, attrs) {
+                    self.paint_block(child);
+                }
+            }
+        }
+    }
+    fn is_hidden(&self, name: &str, attrs: &[(String, String)]) -> bool {
+        style_value(name, attrs, self.rules, "display").as_deref() == Some("none")
+            || style_value(name, attrs, self.rules, "visibility").as_deref() == Some("hidden")
+    }
+    fn is_block(&self, name: &str, attrs: &[(String, String)]) -> bool {
+        element_is_block(name, attrs, self.rules)
+    }
+    fn paint_text(
+        &mut self,
+        text: &str,
+        color: &str,
+        font_size: usize,
+        background: Option<&str>,
+        margin: usize,
+        padding: usize,
+    ) {
+        let normalized = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if normalized.is_empty() {
+            return;
+        }
+        let width = self.viewport_width.saturating_sub(32 + padding * 2);
+        let lines = wrap(
+            &normalized,
+            (width / ((font_size * 56 / 100).max(1))).max(1),
+        );
+        let lh = (font_size * 3 / 2).max(20);
+        let top = self.y + margin;
+        let height = lines.lines().count() * lh + padding * 2;
+        if let Some(bg) = background {
+            self.body.push_str(&format!(
+                "<rect x=\"16\" y=\"{top}\" width=\"{}\" height=\"{height}\" fill=\"{}\"/>",
+                self.viewport_width.saturating_sub(32),
+                escape_xml(bg)
+            ));
+        }
+        for (i, line) in lines.lines().enumerate() {
+            self.body.push_str(&format!("<text x=\"{}\" y=\"{}\" fill=\"{}\" font-family=\"Arial, sans-serif\" font-size=\"{font_size}\">{}</text>", 16 + padding, top + padding + font_size + i * lh, escape_xml(color), escape_xml(line)));
+        }
+        self.y = top + height + margin;
+    }
+}
+fn inline_text(node: &Node, rules: &[CssRule]) -> String {
+    match node {
+        Node::Text(text) => text.clone(),
+        Node::Element {
+            name,
+            attrs,
+            children,
+        } => {
+            if matches!(
+                name.as_str(),
+                "head" | "script" | "style" | "noscript" | "template"
+            ) || style_value(name, attrs, rules, "display").as_deref() == Some("none")
+            {
+                return String::new();
+            }
+            if name == "img" {
+                return attrs
+                    .iter()
+                    .find(|(k, _)| k == "alt")
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or_default();
+            }
+            children
+                .iter()
+                .map(|n| inline_text(n, rules))
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+    }
+}
+fn inline_children_text(children: &[Node], rules: &[CssRule]) -> String {
+    children
+        .iter()
+        .filter(|child| match child {
+            Node::Element { name, attrs, .. } => {
+                !element_is_block(name, attrs, rules)
+                    && style_value(name, attrs, rules, "display").as_deref() != Some("none")
+            }
+            Node::Text(_) => true,
+        })
+        .map(|child| inline_text(child, rules))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+fn element_is_block(name: &str, attrs: &[(String, String)], rules: &[CssRule]) -> bool {
+    match style_value(name, attrs, rules, "display").as_deref() {
+        Some("block" | "flex" | "grid" | "table") => true,
+        Some("inline" | "inline-block" | "contents" | "none") => false,
+        _ => is_block(name) || name == "li" || name == "br",
+    }
+}
+fn css_px(value: Option<&str>) -> Option<usize> {
+    let value = value?.trim();
+    let digits: String = value.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+fn is_safe_color(value: &str) -> bool {
+    value
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '#' | '(' | ')' | ',' | '%' | ' ' | '.'))
 }
 
 fn escape_xml(text: &str) -> String {
@@ -619,6 +809,16 @@ mod tests {
         let svg = render_svg(&dom, 640);
         assert!(svg.contains("width=\"640\""));
         assert!(svg.contains("left &lt; right"));
+    }
+
+    #[test]
+    fn svg_painter_uses_basic_css_box_and_color_properties() {
+        let dom = parse(
+            "<style>p { color:#123456; background-color:#eee; padding:4px }</style><p>painted</p>",
+        );
+        let svg = render_svg(&dom, 640);
+        assert!(svg.contains("fill=\"#eee\""));
+        assert!(svg.contains("fill=\"#123456\""));
     }
 }
 
