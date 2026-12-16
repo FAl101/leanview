@@ -287,6 +287,29 @@ pub fn set_body_text(root: &mut Node, text: String) -> bool {
     false
 }
 
+pub fn set_body_html(root: &mut Node, html: &str) -> bool {
+    let fragment = parse(html);
+    let replacement = match fragment {
+        Node::Element { children, .. } => children,
+        Node::Text(_) => unreachable!(),
+    };
+    fn replace(node: &mut Node, replacement: &[Node]) -> bool {
+        if let Node::Element { name, children, .. } = node {
+            if name == "body" {
+                *children = replacement.to_vec();
+                return true;
+            }
+            for child in children {
+                if replace(child, replacement) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+    replace(root, &replacement)
+}
+
 fn tag_end(s: &str) -> Option<usize> {
     let mut quote = None;
     for (i, ch) in s.char_indices().skip(1) {
