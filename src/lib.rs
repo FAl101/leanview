@@ -387,36 +387,32 @@ fn style_value(
     rules: &[CssRule],
     property: &str,
 ) -> Option<String> {
-    let mut result = None;
+    let mut result: Option<((u8, u8, usize), String)> = None;
     for rule in rules {
         if selector_matches(&rule.selector, name, attrs) {
             if let Some((_, value)) = rule.declarations.iter().find(|(key, _)| key == property) {
-                result = Some((rule.order, 1u8, value.clone()));
-            }
-        }
-    }
-    let specificity = attrs
-        .iter()
-        .find(|(k, _)| k == "id")
-        .map(|_| 100u8)
-        .unwrap_or(0)
-        + attrs
-            .iter()
-            .find(|(k, _)| k == "class")
-            .map(|(_, v)| v.split_whitespace().count() as u8 * 10)
-            .unwrap_or(0)
-        + 1;
-    for (key, value) in attrs.iter().filter(|(k, _)| k == "style") {
-        let _ = key;
-        for declaration in value.split(';') {
-            if let Some((k, v)) = declaration.split_once(':') {
-                if k.trim().eq_ignore_ascii_case(property) {
-                    result = Some((usize::MAX, specificity, v.trim().to_ascii_lowercase()));
+                let rank = (0, selector_specificity(&rule.selector), rule.order);
+                if result.as_ref().is_none_or(|(old, _)| rank >= *old) {
+                    result = Some((rank, value.clone()));
                 }
             }
         }
     }
-    result.map(|(_, _, value)| value)
+    for (_, value) in attrs.iter().filter(|(k, _)| k == "style") {
+        for declaration in value.split(';') {
+            if let Some((k, v)) = declaration.split_once(':') {
+                if k.trim().eq_ignore_ascii_case(property) {
+                    result = Some(((1, 0, usize::MAX), v.trim().to_ascii_lowercase()));
+                }
+            }
+        }
+    }
+    result.map(|(_, value)| value)
+}
+fn selector_specificity(selector: &str) -> u8 {
+    (selector.matches('#').count().min(10) as u8) * 100
+        + (selector.matches('.').count().min(10) as u8) * 10
+        + u8::from(!selector.starts_with(['.', '#']))
 }
 fn selector_matches(selector: &str, name: &str, attrs: &[(String, String)]) -> bool {
     if selector == name {
@@ -576,6 +572,14 @@ mod tests {
             "<style>.gone { display:none } span { display:block }</style><p>one <span>two</span><b class='gone'>secret</b></p>",
         );
         assert_eq!(render_text(&dom, 80), "one\n\ntwo");
+    }
+
+    #[test]
+    fn css_cascade_prefers_id_over_later_class_rule() {
+        let dom = parse(
+            "<style>#keep { display:inline } .item { display:none }</style><span id='keep' class='item'>shown</span>",
+        );
+        assert_eq!(render_text(&dom, 80), "shown");
     }
 }
 
