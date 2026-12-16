@@ -4,7 +4,7 @@ Leanview is an experimental browser engine and native desktop shell written in R
 
 ## Current milestone
 
-Run `cargo run -- --desktop [URL]` to open the native window. The shell draws an address bar and page text through winit and softbuffer, loads pages on a worker thread, and waits for input or window events between redraws. Use Ctrl+L to focus the address field, Enter to navigate, and the mouse wheel or Page Up/Down to scroll.
+Run `cargo run -- --desktop [URL]` to open the native window. The shell draws an address bar and page text through winit and softbuffer, loads pages on a worker thread, and waits for input or window events between redraws. Click the address field or use Ctrl+L to focus it, press Enter to navigate, use the back/forward buttons or Alt+Left/Right for history, and the mouse wheel or Page Up/Down to scroll.
 
 The engine can fetch an HTML page and a limited number of linked stylesheets and classic scripts. It parses a practical HTML subset, applies basic tag/class/id and inline CSS rules, paints simple SVG box-flow output, and runs JavaScript with Boa using a small `document.body` shim and execution limits. The CLI can also render text or SVG:
 
