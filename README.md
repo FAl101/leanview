@@ -6,12 +6,13 @@ Leanview is an experimental browser engine written in Rust. It does not embed a 
 
 The dependency-free prototype parses a small subset of HTML into a document tree and emits a readable text view. It handles common void elements, comments, raw text, common entities, a small CSS cascade (`tag`, `.class`, `#id`, inline rules), `display`/`visibility`, and an SVG block-flow painter with basic margins, padding, font sizing, and colors. This is an engine experiment, not yet a graphical browser. It does not run JavaScript, load media, or implement the browser APIs needed by YouTube or most modern sites.
 
-Run with an HTML file path, or pipe HTML on standard input:
+Run with an HTML file path, an HTTP(S) URL, or pipe HTML on standard input:
 
 ```powershell
 cargo run -- page.html
 Get-Content page.html -Raw | cargo run
 cargo run -- page.html --svg=page.svg --width=1024
+cargo run -- https://example.com
 ```
 
 ## Roadmap
@@ -24,3 +25,5 @@ cargo run -- page.html --svg=page.svg --width=1024
 
 Compatibility, security, and performance are not production-ready. Do not use this prototype for sensitive browsing.
 
+
+Remote pages are fetched as a single HTML response. Subresources, JavaScript, cookies, forms, and media are not implemented yet; this is not a YouTube-capable browser.
