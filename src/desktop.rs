@@ -2,7 +2,14 @@
 //! This is a browser shell around Leanview's own HTML pipeline; it does not embed a WebView.
 use fontdue::{Font, FontSettings};
 use softbuffer::{Context, Surface};
-use std::{num::NonZeroU32, path::Path, rc::Rc, sync::mpsc, thread};
+use std::{
+    collections::HashMap,
+    num::NonZeroU32,
+    path::Path,
+    rc::Rc,
+    sync::{Mutex, OnceLock, mpsc},
+    thread,
+};
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
@@ -493,25 +500,53 @@ fn draw_text(
     text: &str,
     color: u32,
 ) {
+    static GLYPHS: OnceLock<Mutex<HashMap<(char, u32), (fontdue::Metrics, Vec<u8>)>>> =
+        OnceLock::new();
+    let mut glyphs = GLYPHS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     for ch in text.chars() {
         if ch == '\t' {
             x += (px as i32) * 2;
             continue;
         }
-        let (metrics, bitmap) = font.rasterize(ch, px);
-        let top = y + (px as i32 - metrics.height as i32) / 2 - metrics.ymin;
-        for gy in 0..metrics.height {
-            for gx in 0..metrics.width {
-                if bitmap[gy * metrics.width + gx] > 90 {
-                    let dx = x + metrics.xmin + gx as i32;
-                    let dy = top + gy as i32;
-                    if dx >= 0 && dy >= 0 && (dx as usize) < width && (dy as usize) < height {
-                        frame[dy as usize * width + dx as usize] = color;
-                    }
-                }
-            }
+        let key = (ch, (px * 64.0).round() as u32);
+        if glyphs.contains_key(&key) || glyphs.len() < 4096 {
+            let (metrics, bitmap) = glyphs.entry(key).or_insert_with(|| font.rasterize(ch, px));
+            blit_glyph(frame, width, height, x, y, px, color, metrics, bitmap);
+            x += metrics.advance_width.round() as i32;
+        } else {
+            let (metrics, bitmap) = font.rasterize(ch, px);
+            blit_glyph(frame, width, height, x, y, px, color, &metrics, &bitmap);
+            x += metrics.advance_width.round() as i32;
         }
-        x += metrics.advance_width.round() as i32;
     }
 }
 
+
+
+fn blit_glyph(
+    frame: &mut [u32],
+    width: usize,
+    height: usize,
+    x: i32,
+    y: i32,
+    px: f32,
+    color: u32,
+    metrics: &fontdue::Metrics,
+    bitmap: &[u8],
+) {
+    let top = y + (px as i32 - metrics.height as i32) / 2 - metrics.ymin;
+    for gy in 0..metrics.height {
+        for gx in 0..metrics.width {
+            if bitmap[gy * metrics.width + gx] > 90 {
+                let dx = x + metrics.xmin + gx as i32;
+                let dy = top + gy as i32;
+                if dx >= 0 && dy >= 0 && (dx as usize) < width && (dy as usize) < height {
+                    frame[dy as usize * width + dx as usize] = color;
+                }
+            }
+        }
+    }
+}
