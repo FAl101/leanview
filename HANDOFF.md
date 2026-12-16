@@ -32,7 +32,7 @@ cargo test --release
 cargo build --release
 ```
 
-The native shell can also be obtained from the artifact on the latest successful Actions run: https://github.com/FAl101/leanview/actions/runs/49879759844
+The native shell can also be obtained from the artifact on the latest successful Actions run: https://github.com/FAl101/leanview/actions/runs/49880284131
 
 ## Recommended next work
 
